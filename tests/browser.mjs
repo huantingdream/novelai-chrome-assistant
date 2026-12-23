@@ -117,6 +117,67 @@ try {
   await panel.getByText("海岸水彩", { exact: true }).waitFor();
   await snap(panel, "presets");
   console.log("preset read / apply / reload OK");
+
+  if (!live) {
+    await panel.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const op = indexedDB.open("novelai-studio");
+        op.onsuccess = () => resolve(op.result);
+      });
+      const root = await navigator.storage.getDirectory();
+      for (const t of ["local", "folder"]) {
+        const handle = await root.getDirectoryHandle(t, { create: true });
+        const tx = db.transaction("system", "readwrite");
+        tx.objectStore("system").put({ handle, id: t }, "local/" + t);
+        await new Promise((resolve) => (tx.oncomplete = resolve));
+      }
+      db.close();
+    });
+    await press("设置");
+    await press("网盘同步目录");
+    await press("保存偏好设置");
+    await panel.waitForTimeout(400);
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    const path = "https://image.novelai.net/ai/generate-image";
+    await page.route(path, (r) =>
+      r.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: [png, png, png, png],
+      }),
+    );
+    await page.evaluate((url) => fetch(url).then((r) => r.json()), path);
+    await press("任务");
+    await panel.waitForTimeout(1000);
+    await press("刷新");
+    await panel.waitForTimeout(450);
+    console.log(
+      "archive:",
+      (await panel.locator("main").innerText()).slice(0, 180),
+    );
+    await snap(panel, "queue");
+    const files = await panel.evaluate(async () => {
+      async function list(dir) {
+        let out = [];
+        for await (const h of dir.values()) {
+          if (h.kind === "file") out.push((await h.getFile()).size);
+          else out.push(...(await list(h)));
+        }
+        return out;
+      }
+      const root = await navigator.storage.getDirectory();
+      return Promise.all(
+        ["local", "folder"].map(async (t) =>
+          list(await root.getDirectoryHandle(t)),
+        ),
+      );
+    });
+    assert.deepEqual(files, [
+      Array(4).fill(Buffer.from(png, "base64").length),
+      Array(4).fill(Buffer.from(png, "base64").length),
+    ]);
+    console.log("archive all 4 images in both folders OK");
+  }
   assert.deepEqual(errors, []);
 } finally {
   await ctx?.close();

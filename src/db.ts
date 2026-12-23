@@ -8,7 +8,7 @@ import {
   type Prefs,
 } from "./model.ts";
 import type { Meter } from "./wire.ts";
-const db = openDB("novelai-studio", 1, {
+export const db = openDB("novelai-studio", 1, {
   upgrade(d) {
     for (const name of [
       "users",

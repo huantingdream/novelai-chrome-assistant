@@ -341,3 +341,9 @@ input[type="checkbox"] {
     padding: 4px;
   }
 }
+.sticky {
+  position: sticky;
+  bottom: 10px;
+  box-shadow: 0 3px 22px #111523;
+  z-index: 1;
+}

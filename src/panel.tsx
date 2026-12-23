@@ -1,3 +1,4 @@
+import { LocalSettings, Tasks } from "./archive-ui.tsx";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -593,11 +594,13 @@ function App() {
                 </small>
               </>
             )}
+            {tab === 2 && <Tasks state={state} run={run} />}
             {tab === 3 && (
-              <section>
-                <h3>归档规则</h3>
-                <p>在生图页面选择预设后，可设置独立目录。</p>
-              </section>
+              <LocalSettings
+                key={owner + state.settings.rev}
+                state={state}
+                run={run}
+              />
             )}
           </>
         )}

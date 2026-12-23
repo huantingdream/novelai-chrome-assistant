@@ -1,5 +1,12 @@
-import { bus, images, isImagePage } from "./wire.ts";
-import { ready, apply, capture, generate, clearComposition } from "./dom.ts";
+import { as64, bus, images, isImagePage } from "./wire.ts";
+import {
+  quote,
+  ready,
+  apply,
+  capture,
+  generate,
+  clearComposition,
+} from "./dom.ts";
 import type { Form, Preset } from "./model.ts";
 import { api } from "./client.ts";
 let running = false,
@@ -125,6 +132,8 @@ function before(e: Event) {
 }
 window.addEventListener("click", before, true);
 window.addEventListener("keydown", before, true);
+
+const pending = new Map<string, Promise<string>>();
 window.addEventListener("message", (e) => {
   if (
     e.source !== window ||
@@ -133,9 +142,54 @@ window.addEventListener("message", (e) => {
     !isImagePage(location.pathname)
   )
     return;
-  if (e.data.kind === "result")
-    console.info(
-      "NovelAI Assistant",
-      images(new Uint8Array(e.data.bytes)).length,
-    );
+  const d = e.data,
+    id = d.id;
+  if (typeof id !== "string" || id.length !== 36) return;
+  if (d.kind === "start") {
+    const cost = quote(),
+      chosen = local?.id;
+    const task = (async () => {
+      const f = await form();
+      const id = crypto.randomUUID();
+      const seed = (await capture(false).catch(() => null))?.seed;
+      await api("begin", {
+        id,
+        preset: chosen ?? f.p?.id,
+        cost,
+        seed: seed ? Number(seed) : undefined,
+      });
+      return id;
+    })();
+    pending.set(id, task);
+    task.catch(() => pending.delete(id));
+    setTimeout(() => pending.delete(id), 5 * 60 * 1000);
+  } else if (d.kind === "result" || d.kind === "failed") {
+    const task = pending.get(id);
+    if (!task) return;
+    pending.delete(id);
+    void (async () => {
+      const key = await task;
+      try {
+        if (
+          !(d.bytes instanceof ArrayBuffer) ||
+          d.bytes.byteLength > 128 * 1024 * 1024
+        )
+          throw Error("无原图");
+        const output = images(new Uint8Array(d.bytes));
+        if (!output.length) throw Error("原图格式暂不支持");
+        for (const b of output) {
+          for (let i = 0; i < b.length; i += 393216)
+            await api("piece", {
+              id: key,
+              data: as64(b.subarray(i, i + 393216)),
+            });
+          await api("image", { id: key });
+        }
+        await api("finish", { id: key });
+      } catch (err) {
+        await api("finish", { id: key, error: true }).catch(() => {});
+        throw err;
+      }
+    })().catch(() => note("自动归档未完成，请从 NovelAI 下载原图"));
+  }
 });

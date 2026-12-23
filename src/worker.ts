@@ -1,3 +1,9 @@
+import { queueState, drain, begin, collect, retry } from "./queue.ts";
+chrome.alarms.create("resume", { periodInMinutes: 1 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "resume") void drain();
+});
+chrome.runtime.onStartup.addListener(() => void drain());
 import { active, edit, save, configure, user } from "./db.ts";
 import { isImagePage } from "./wire.ts";
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -11,8 +17,14 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         await edit(owner, (x) => {
           if (!x.items.length) x.settings = u.settings;
         });
-      return { ...u, items: u.items.filter((p) => !p.deleted) };
+      return {
+        ...u,
+        ...(await queueState(owner)),
+        items: u.items.filter((p) => !p.deleted),
+      };
     }
+    if (m.op === "resume") return drain();
+    if (m.op === "job") return retry(owner, m.id, m.action);
     if (m.op === "save") return edit(owner, (u) => save(u, m.p));
     if (m.op === "settings")
       return edit(owner, (u) => configure(u, m.settings));
@@ -26,6 +38,9 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     new URL(s.url).origin === "https://novelai.net" &&
     isImagePage(new URL(s.url).pathname)
   ) {
+    if (m.op === "begin") return begin(owner, s.tab.id, m);
+    if (["piece", "image", "finish"].includes(m.op))
+      return collect(owner, s.tab.id, m);
     if (m.op === "form") {
       const u = await user(owner);
       return {
