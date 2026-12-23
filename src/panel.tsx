@@ -43,6 +43,7 @@ import {
   type Key,
   type Target,
 } from "./model.ts";
+import { lifetime, stamp } from "./time.ts";
 import "./style.css";
 
 export const readyTargets = (
@@ -242,6 +243,7 @@ function Editor({
             : p.mode === "lock"
               ? "每次点击生成或快捷键触发前自动恢复勾选字段。"
               : "进入生图页时自动恢复一次，不覆盖已有草稿。"}
+          {lifetime(init) && " · " + lifetime(init)}
         </small>
       </section>
       <PromptTools
@@ -791,6 +793,11 @@ function App() {
                             {p.archive && (
                               <span className="tag-pill blue">独立归档</span>
                             )}
+                            {p.updatedAt && (
+                              <span className="tag-pill" title={lifetime(p)}>
+                                {stamp(p.updatedAt)}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="preset-actions">
@@ -810,6 +817,8 @@ function App() {
                                 id: uid(),
                                 rev: uid(),
                                 history: [],
+                                createdAt: undefined,
+                                updatedAt: undefined,
                                 name: p.name + " 副本",
                               })
                             }

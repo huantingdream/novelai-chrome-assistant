@@ -83,6 +83,9 @@ export const preset = z.object({
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
   deleted: z.boolean().optional(),
+  // Informational only. Older clients ignore these; merge decisions use rev/history.
+  createdAt: z.number().int().positive().optional(),
+  updatedAt: z.number().int().positive().optional(),
 });
 export type Preset = z.infer<typeof preset>;
 const rule = z.enum(["auto", "ask"]);

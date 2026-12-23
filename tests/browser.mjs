@@ -272,6 +272,11 @@ try {
     throw Error("State timeout: " + String(test));
   };
   const [saved] = (await send("state")).items;
+  assert.ok(saved.createdAt && saved.updatedAt);
+  assert.match(
+    await panel.locator(".preset-meta .tag-pill").last().innerText(),
+    /^(\d{4}\/)?\d{2}\/\d{2} \d{2}:\d{2}$/,
+  );
   if (live) {
     const p = {
       ...saved,

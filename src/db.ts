@@ -86,6 +86,12 @@ export function save(u: User, input: Preset) {
   const p = snapshot(input),
     v = u.items.find((x) => x.id === p.id);
   if (v && p.rev !== v.rev) throw Error("此预设已更新，请重新打开后编辑");
+  const now = Date.now();
+  // Legacy presets have no creation time; never invent one.
+  const created = v ? v.createdAt : now;
+  if (created) p.createdAt = created;
+  else delete p.createdAt;
+  p.updatedAt = now;
   u.items = [change(p), ...u.items.filter((x) => x.id !== p.id)];
   if (p.deleted && u.selected === p.id) u.selected = "";
 }
