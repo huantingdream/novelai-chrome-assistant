@@ -617,6 +617,12 @@ article {
   border-color: rgba(242, 139, 130, 0.28);
 }
 
+.tag-pill.violet {
+  background: var(--violet-tonal);
+  color: var(--violet);
+  border-color: rgba(215, 174, 251, 0.28);
+}
+
 .preset-snippet {
   margin: 10px 0;
   padding: 8px 10px;
@@ -1269,6 +1275,16 @@ summary {
   background: rgba(60, 25, 24, 0.45);
 }
 
+.assembly-chip.character {
+  border-color: rgba(215, 174, 251, 0.32);
+  background: rgba(45, 31, 66, 0.48);
+}
+
+.assembly-chip.char-neg {
+  border-color: rgba(253, 214, 99, 0.32);
+  background: rgba(53, 41, 16, 0.45);
+}
+
 .assembly-chip .icon {
   padding: 3px;
 }
@@ -1292,6 +1308,16 @@ summary {
   color: var(--coral);
 }
 
+.assembly-chip.character .assembly-index {
+  background: var(--violet-tonal);
+  color: var(--violet);
+}
+
+.assembly-chip.char-neg .assembly-index {
+  background: var(--amber-tonal);
+  color: var(--amber);
+}
+
 .assembly-label {
   flex: 1;
   min-width: 0;
@@ -1310,6 +1336,36 @@ summary {
   color: var(--coral);
 }
 
+.assembly-chip.character .assembly-label b {
+  color: var(--violet);
+}
+
+.assembly-chip.char-neg .assembly-label b {
+  color: var(--amber);
+}
+
+.role-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 6px 9px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid rgba(215, 174, 251, 0.25);
+  font-size: 12px;
+  color: var(--violet);
+}
+
+.role-target-row select {
+  width: auto;
+  min-width: 155px;
+  margin: 0;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
 .assembly-preview-block {
   margin: 8px 0 6px;
 }
@@ -1323,11 +1379,33 @@ summary {
   border-color: rgba(242, 139, 130, 0.28);
 }
 
+.character-preview {
+  border-color: rgba(215, 174, 251, 0.3);
+}
+
+.char-neg-preview {
+  border-color: rgba(253, 214, 99, 0.3);
+}
+
 .pill-tab.neg-pill.on,
 .pill-tab.neg-pill.on:hover:not(:disabled) {
   background: var(--coral-tonal);
   border-color: rgba(242, 139, 130, 0.45);
   color: var(--coral);
+}
+
+.pill-tab.char-pill.on,
+.pill-tab.char-pill.on:hover:not(:disabled) {
+  background: var(--violet-tonal);
+  border-color: rgba(215, 174, 251, 0.45);
+  color: var(--violet);
+}
+
+.pill-tab.char-neg-pill.on,
+.pill-tab.char-neg-pill.on:hover:not(:disabled) {
+  background: var(--amber-tonal);
+  border-color: rgba(253, 214, 99, 0.45);
+  color: var(--amber);
 }
 
 .snippet-card {
@@ -1349,6 +1427,16 @@ summary {
 .snippet-card.picked.negative {
   border-color: rgba(242, 139, 130, 0.48);
   background: #221619;
+}
+
+.snippet-card.picked.character {
+  border-color: rgba(215, 174, 251, 0.48);
+  background: #1c1626;
+}
+
+.snippet-card.picked.char-neg {
+  border-color: rgba(253, 214, 99, 0.45);
+  background: #211c12;
 }
 
 .snippet-pick {
@@ -1379,6 +1467,20 @@ summary {
   border-color: transparent;
 }
 
+.snippet-pick.on.character,
+.snippet-pick.on.character:hover:not(:disabled) {
+  background: var(--violet);
+  color: #291442;
+  border-color: transparent;
+}
+
+.snippet-pick.on.char-neg,
+.snippet-pick.on.char-neg:hover:not(:disabled) {
+  background: var(--amber);
+  color: #332404;
+  border-color: transparent;
+}
+
 .snippet-click-area {
   cursor: pointer;
 }
@@ -1396,6 +1498,20 @@ summary {
   background: var(--coral-tonal);
   border-color: rgba(242, 139, 130, 0.55);
   color: var(--coral);
+}
+
+.chip.on.character-chip,
+.chip.on.character-chip:hover:not(:disabled) {
+  background: var(--violet-tonal);
+  border-color: rgba(215, 174, 251, 0.55);
+  color: var(--violet);
+}
+
+.chip.on.char-neg-chip,
+.chip.on.char-neg-chip:hover:not(:disabled) {
+  background: var(--amber-tonal);
+  border-color: rgba(253, 214, 99, 0.55);
+  color: var(--amber);
 }
 
 .cat-manager > .row > svg {

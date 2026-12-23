@@ -15,6 +15,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  UserRound,
   X,
 } from "lucide-react";
 import { api, page, type State } from "./client.ts";
@@ -33,11 +34,32 @@ import {
   defaultTargetForCategory,
   freshSnippet,
   presetFromAssembly,
+  TARGET_LABELS,
 } from "./snippets.ts";
 import { lifetime, stamp } from "./time.ts";
 import type { Run } from "./panel.tsx";
 
 const NEW_CATEGORY_SENTINEL = "__new_category__";
+const ALL_TARGETS: SnippetTarget[] = [
+  "positive",
+  "negative",
+  "character",
+  "characterNegative",
+];
+
+function targetTone(t: SnippetTarget): string {
+  if (t === "negative") return "coral";
+  if (t === "character") return "violet";
+  if (t === "characterNegative") return "amber";
+  return "blue";
+}
+
+function targetClass(t: SnippetTarget): string {
+  if (t === "negative") return " negative";
+  if (t === "character") return " character";
+  if (t === "characterNegative") return " char-neg";
+  return "";
+}
 
 function loadSelection(owner: string): string[] {
   try {
@@ -96,6 +118,22 @@ function SnippetEditor({
   const readFromPage = (which: SnippetTarget) =>
     run(async () => {
       const f = await page<Fields>("read", { owner });
+      if (which === "character" || which === "characterNegative") {
+        const firstRole = f.roles[0];
+        if (!firstRole) throw Error("当前页面尚未添加人物提示词");
+        const text =
+          which === "character" ? firstRole.prompt : firstRole.negative;
+        if (!text.trim())
+          throw Error(
+            which === "character"
+              ? "当前页面角色 #1 正向词为空"
+              : "当前页面角色 #1 反向词为空",
+          );
+        set((prev) => ({ ...prev, content: text, target: which }));
+        return which === "character"
+          ? "已读取页面角色 #1 正向词，可删减保留需要的片段"
+          : "已读取页面角色 #1 反向词，可删减保留需要的片段";
+      }
       const text = which === "positive" ? f.prompt : f.negative;
       if (!text.trim())
         throw Error(
@@ -159,7 +197,7 @@ function SnippetEditor({
             <input
               value={s.name}
               maxLength={120}
-              placeholder="如 淡雅水彩 / 仰视广角"
+              placeholder="如 淡雅水彩 / 银发红瞳 / 仰视"
               onChange={(e) => set({ ...s, name: e.target.value })}
             />
           </label>
@@ -194,13 +232,8 @@ function SnippetEditor({
 
         <div className="snippet-target-row">
           <small>拼装归属栏位</small>
-          <div className="row">
-            {(
-              [
-                ["positive", "正向提示词"],
-                ["negative", "反向提示词（负面词）"],
-              ] as const
-            ).map(([k, label]) => (
+          <div className="row wrap" style={{ margin: "4px 0 0" }}>
+            {ALL_TARGETS.map((k) => (
               <button
                 key={k}
                 type="button"
@@ -210,13 +243,17 @@ function SnippetEditor({
                   (s.target === k
                     ? k === "negative"
                       ? " on negative-chip"
-                      : " on"
+                      : k === "character"
+                        ? " on character-chip"
+                        : k === "characterNegative"
+                          ? " on char-neg-chip"
+                          : " on"
                     : "")
                 }
                 onClick={() => set({ ...s, target: k })}
               >
                 {s.target === k && <Check />}
-                {label}
+                {TARGET_LABELS[k]}
               </button>
             ))}
           </div>
@@ -226,7 +263,7 @@ function SnippetEditor({
       </section>
 
       <section>
-        <div className="row">
+        <div className="row wrap" style={{ margin: "0 0 6px" }}>
           <h3>提示词片段</h3>
           <span className="spacer" />
           <button
@@ -235,7 +272,7 @@ function SnippetEditor({
             onClick={() => readFromPage("positive")}
           >
             <ArrowDownToLine />
-            读页面正向
+            读正向
           </button>
           <button
             type="button"
@@ -243,16 +280,32 @@ function SnippetEditor({
             onClick={() => readFromPage("negative")}
           >
             <ArrowDownToLine />
-            读页面反向
+            读反向
+          </button>
+          <button
+            type="button"
+            className="link"
+            onClick={() =>
+              readFromPage(
+                s.target === "characterNegative"
+                  ? "characterNegative"
+                  : "character",
+              )
+            }
+          >
+            <UserRound />
+            读人物词
           </button>
         </div>
         <textarea
           aria-label="词块提示词内容"
           rows={5}
           placeholder={
-            s.target === "negative"
+            s.target === "negative" || s.target === "characterNegative"
               ? "如 lowres, bad anatomy, bad hands, blurry"
-              : "如 watercolor (medium), soft lighting, painterly"
+              : s.target === "character"
+                ? "如 1girl, silver hair, red eyes, school uniform"
+                : "如 watercolor (medium), soft lighting, painterly"
           }
           value={s.content}
           onChange={(e) => set({ ...s, content: e.target.value })}
@@ -342,7 +395,7 @@ function CategoryManager({
         <input
           aria-label="新建分类名称"
           maxLength={40}
-          placeholder="新分类名（如 光影、构图、角色）"
+          placeholder="新分类名（如 光影、构图、表情）"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -351,8 +404,11 @@ function CategoryManager({
           value={target}
           onChange={(e) => setTarget(e.target.value as SnippetTarget)}
         >
-          <option value="positive">正向</option>
-          <option value="negative">反向</option>
+          {ALL_TARGETS.map((k) => (
+            <option key={k} value={k}>
+              {TARGET_LABELS[k]}
+            </option>
+          ))}
         </select>
         <button className="primary" onClick={add}>
           添加
@@ -385,7 +441,7 @@ function CategoryManager({
                     <span className="grow">
                       {c.name}
                       <small style={{ display: "inline", marginLeft: 6 }}>
-                        {c.target === "negative" ? "反向" : "正向"} · {count} 块
+                        {TARGET_LABELS[c.target]} · {count} 块
                       </small>
                     </span>
                     <button
@@ -418,7 +474,7 @@ function CategoryManager({
         </div>
       ) : (
         <small style={{ marginTop: 8 }}>
-          内置分类：画风、视角、外貌、服装、姿势、场景、质量词、反向词。可在上方添加任意自定义分类。
+          内置分类：画风、视角、外貌、服装、姿势、场景、质量词、反向词、人物词、人物反向。可在上方添加任意自定义分类。
         </small>
       )}
     </section>
@@ -442,6 +498,7 @@ export function SnippetWorkbench({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     loadSelection(owner),
   );
+  const [roleIndex, setRoleIndex] = useState<number>(0);
   const [activeCategory, setActiveCategory] = useState<string>("全部");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Snippet | null>(null);
@@ -471,6 +528,10 @@ export function SnippetWorkbench({
     [selectedIds, snippets],
   );
 
+  const hasCharacterSelected = Boolean(
+    assembled.character || assembled.characterNegative,
+  );
+
   const updateSelected = (next: string[]) => {
     setSelectedIds(next);
     saveSelection(owner, next);
@@ -496,17 +557,27 @@ export function SnippetWorkbench({
   };
 
   const applyToPage = (
-    positive: string,
-    negative: string,
+    payload: {
+      positive?: string;
+      negative?: string;
+      character?: string;
+      characterNegative?: string;
+      roleIndex?: number;
+    },
     mode: "replace" | "append",
     label?: string,
   ) =>
     run(async () => {
-      if (!positive && !negative) throw Error("请先勾选要拼装的词块");
+      if (
+        !payload.positive &&
+        !payload.negative &&
+        !payload.character &&
+        !payload.characterNegative
+      )
+        throw Error("请先勾选要拼装的词块");
       const errors = await page<string[]>("applySnippets", {
         owner,
-        positive,
-        negative,
+        ...payload,
         mode,
       });
       if (errors?.length) return "未应用：" + errors.join("、");
@@ -543,6 +614,8 @@ export function SnippetWorkbench({
       undefined,
       customCategories,
     );
+
+  const roleTargetLabel = roleIndex < 0 ? "新角色" : `角色 #${roleIndex + 1}`;
 
   return (
     <>
@@ -595,17 +668,22 @@ export function SnippetWorkbench({
                 title="复制拼装后的提示词"
                 onClick={() =>
                   run(async () => {
-                    const lines = [
-                      assembled.positive &&
-                        (assembled.negative
-                          ? "正向：\n" + assembled.positive
-                          : assembled.positive),
-                      assembled.negative &&
-                        (assembled.positive
-                          ? "反向：\n" + assembled.negative
-                          : assembled.negative),
-                    ].filter(Boolean);
-                    await navigator.clipboard.writeText(lines.join("\n\n"));
+                    const sections = [
+                      assembled.positive && ["基础正向", assembled.positive],
+                      assembled.negative && ["基础反向", assembled.negative],
+                      assembled.character && ["人物正向", assembled.character],
+                      assembled.characterNegative && [
+                        "人物反向",
+                        assembled.characterNegative,
+                      ],
+                    ].filter(Boolean) as [string, string][];
+                    const text =
+                      sections.length === 1
+                        ? sections[0][1]
+                        : sections
+                            .map(([title, body]) => `${title}：\n${body}`)
+                            .join("\n\n");
+                    await navigator.clipboard.writeText(text);
                     return "已复制拼装结果";
                   })
                 }
@@ -622,7 +700,7 @@ export function SnippetWorkbench({
 
         {!assembled.items.length ? (
           <small style={{ marginTop: 4 }}>
-            点击下方词块卡片即可勾选加入拼装，支持同分类多选、自由调序并一键填入生图页。
+            点击下方词块卡片即可勾选加入拼装，支持基础正向/反向与人物正向/反向词自由组合。
           </small>
         ) : (
           <>
@@ -630,10 +708,7 @@ export function SnippetWorkbench({
               {assembled.items.map((item, idx) => (
                 <div
                   key={item.id}
-                  className={
-                    "assembly-chip" +
-                    (item.target === "negative" ? " negative" : "")
-                  }
+                  className={"assembly-chip" + targetClass(item.target)}
                 >
                   <span className="assembly-index">{idx + 1}</span>
                   <span className="assembly-label">
@@ -666,9 +741,30 @@ export function SnippetWorkbench({
               ))}
             </div>
 
+            {hasCharacterSelected && (
+              <label className="role-target-row">
+                <span className="row" style={{ gap: 5 }}>
+                  <UserRound />
+                  人物词写入目标
+                </span>
+                <select
+                  aria-label="人物词写入目标"
+                  value={String(roleIndex)}
+                  onChange={(e) => setRoleIndex(Number(e.target.value))}
+                >
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <option key={i} value={String(i)}>
+                      角色 #{i + 1}（无则自动创建）
+                    </option>
+                  ))}
+                  <option value="-1">＋ 新增角色槽位</option>
+                </select>
+              </label>
+            )}
+
             {assembled.positive && (
               <div className="assembly-preview-block">
-                <small>正向拼接预览</small>
+                <small>基础正向预览</small>
                 <div
                   className="split-preview"
                   aria-label="正向拼接预览"
@@ -681,7 +777,7 @@ export function SnippetWorkbench({
 
             {assembled.negative && (
               <div className="assembly-preview-block">
-                <small>反向拼接预览</small>
+                <small>基础反向预览</small>
                 <div
                   className="split-preview negative-preview"
                   aria-label="反向拼接预览"
@@ -692,11 +788,46 @@ export function SnippetWorkbench({
               </div>
             )}
 
+            {assembled.character && (
+              <div className="assembly-preview-block">
+                <small>人物正向预览（{roleTargetLabel}）</small>
+                <div
+                  className="split-preview character-preview"
+                  aria-label="人物正向拼接预览"
+                  style={{ marginBottom: 4 }}
+                >
+                  {assembled.character}
+                </div>
+              </div>
+            )}
+
+            {assembled.characterNegative && (
+              <div className="assembly-preview-block">
+                <small>人物反向预览（{roleTargetLabel}）</small>
+                <div
+                  className="split-preview char-neg-preview"
+                  aria-label="人物反向拼接预览"
+                  style={{ marginBottom: 4 }}
+                >
+                  {assembled.characterNegative}
+                </div>
+              </div>
+            )}
+
             <div className="row wrap" style={{ marginBottom: 0 }}>
               <button
                 className="primary"
                 onClick={() =>
-                  applyToPage(assembled.positive, assembled.negative, "append")
+                  applyToPage(
+                    {
+                      positive: assembled.positive,
+                      negative: assembled.negative,
+                      character: assembled.character,
+                      characterNegative: assembled.characterNegative,
+                      roleIndex,
+                    },
+                    "append",
+                  )
                 }
               >
                 <Plus />
@@ -705,7 +836,16 @@ export function SnippetWorkbench({
               <button
                 className="tonal"
                 onClick={() =>
-                  applyToPage(assembled.positive, assembled.negative, "replace")
+                  applyToPage(
+                    {
+                      positive: assembled.positive,
+                      negative: assembled.negative,
+                      character: assembled.character,
+                      characterNegative: assembled.characterNegative,
+                      roleIndex,
+                    },
+                    "replace",
+                  )
                 }
               >
                 覆盖填入
@@ -718,7 +858,7 @@ export function SnippetWorkbench({
               </button>
             </div>
             <small style={{ marginTop: 6 }}>
-              仅写入已选中的正向或反向栏位，未选栏位保持生图页原样。
+              仅写入本次选中的栏位，未选栏位保持生图页原样。
             </small>
           </>
         )}
@@ -739,7 +879,13 @@ export function SnippetWorkbench({
               className={
                 "pill-tab" +
                 (activeCategory === c.name ? " on" : "") +
-                (c.target === "negative" ? " neg-pill" : "")
+                (c.target === "negative"
+                  ? " neg-pill"
+                  : c.target === "character"
+                    ? " char-pill"
+                    : c.target === "characterNegative"
+                      ? " char-neg-pill"
+                      : "")
               }
               onClick={() => setActiveCategory(c.name)}
             >
@@ -778,7 +924,7 @@ export function SnippetWorkbench({
           </div>
           <h2>把常用提示词拆成积木存起来</h2>
           <p>
-            按画风、视角、姿势、外貌、反向词等分类单独保存，画图时像搭积木一样自由勾选拼装。
+            按画风、视角、姿势、外貌、人物词、反向词等分类单独保存，画图时像搭积木一样自由勾选拼装。
           </p>
           <button onClick={() => setEditing(newDraftForCurrentCategory())}>
             <Plus />
@@ -810,24 +956,21 @@ export function SnippetWorkbench({
       {visible.map((item) => {
         const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
         const picked = orderIndex >= 0;
-        const isNeg = item.target === "negative";
+        const tone = targetTone(item.target);
+        const cls = targetClass(item.target);
+        const isChar =
+          item.target === "character" || item.target === "characterNegative";
         return (
           <section
             key={item.id}
-            className={
-              "snippet-card" +
-              (picked ? (isNeg ? " picked negative" : " picked") : "")
-            }
+            className={"snippet-card" + (picked ? " picked" + cls : "")}
           >
             <div className="row">
               <button
                 type="button"
                 aria-pressed={picked}
                 aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
-                className={
-                  "snippet-pick" +
-                  (picked ? (isNeg ? " on negative" : " on") : "")
-                }
+                className={"snippet-pick" + (picked ? " on" + cls : "")}
                 onClick={() => toggleSelect(item.id)}
               >
                 {picked ? `#${orderIndex + 1}` : <Plus />}
@@ -838,10 +981,12 @@ export function SnippetWorkbench({
               >
                 <strong>{item.name}</strong>
                 <div className="preset-meta">
-                  <span className={"tag-pill " + (isNeg ? "coral" : "blue")}>
-                    {item.category}
-                  </span>
-                  {isNeg && <span className="tag-pill coral">反向</span>}
+                  <span className={"tag-pill " + tone}>{item.category}</span>
+                  {item.target !== "positive" && (
+                    <span className={"tag-pill " + tone}>
+                      {TARGET_LABELS[item.target]}
+                    </span>
+                  )}
                   {item.updatedAt && (
                     <span className="tag-pill" title={lifetime(item)}>
                       {stamp(item.updatedAt)}
@@ -914,14 +1059,25 @@ export function SnippetWorkbench({
                 className="link"
                 onClick={() =>
                   applyToPage(
-                    isNeg ? "" : item.content,
-                    isNeg ? item.content : "",
+                    {
+                      positive:
+                        item.target === "positive" ? item.content : undefined,
+                      negative:
+                        item.target === "negative" ? item.content : undefined,
+                      character:
+                        item.target === "character" ? item.content : undefined,
+                      characterNegative:
+                        item.target === "characterNegative"
+                          ? item.content
+                          : undefined,
+                      roleIndex,
+                    },
                     "append",
-                    `已追加「${item.name}」到生图页`,
+                    `已追加「${item.name}」到${isChar ? roleTargetLabel : "生图页"}`,
                   )
                 }
               >
-                + 追加到页面
+                {isChar ? `+ 追加到${roleTargetLabel}` : "+ 追加到页面"}
               </button>
             </div>
           </section>

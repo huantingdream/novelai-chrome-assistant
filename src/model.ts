@@ -88,7 +88,12 @@ export const preset = z.object({
   updatedAt: z.number().int().positive().optional(),
 });
 export type Preset = z.infer<typeof preset>;
-export const snippetTarget = z.enum(["positive", "negative"]);
+export const snippetTarget = z.enum([
+  "positive",
+  "negative",
+  "character",
+  "characterNegative",
+]);
 export type SnippetTarget = z.infer<typeof snippetTarget>;
 const categoryName = z.string().trim().min(1).max(40);
 export const snippetCategory = z.object({

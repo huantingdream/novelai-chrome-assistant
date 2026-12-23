@@ -9,6 +9,13 @@ import {
   type SnippetTarget,
 } from "./model.ts";
 
+export const TARGET_LABELS: Record<SnippetTarget, string> = {
+  positive: "基础正向",
+  negative: "基础反向",
+  character: "人物正向",
+  characterNegative: "人物反向",
+};
+
 export const BUILTIN_CATEGORIES: readonly SnippetCategory[] = [
   { name: "画风", target: "positive" },
   { name: "视角", target: "positive" },
@@ -18,6 +25,8 @@ export const BUILTIN_CATEGORIES: readonly SnippetCategory[] = [
   { name: "场景", target: "positive" },
   { name: "质量词", target: "positive" },
   { name: "反向词", target: "negative" },
+  { name: "人物词", target: "character" },
+  { name: "人物反向", target: "characterNegative" },
 ];
 
 export const BUILTIN_CATEGORY_NAMES = new Set(
@@ -32,6 +41,9 @@ export function defaultTargetForCategory(
   if (builtin) return builtin.target;
   const defined = custom?.find((c) => c.name === category);
   if (defined) return defined.target;
+  if (/(?:人物|角色).*(?:反向|负面)|character.*(?:neg|uc)/i.test(category))
+    return "characterNegative";
+  if (/人物|角色|character/i.test(category)) return "character";
   return /反向|负面|negative|\buc\b/i.test(category) ? "negative" : "positive";
 }
 
@@ -108,8 +120,12 @@ export interface AssemblyResult {
   items: Snippet[];
   positiveItems: Snippet[];
   negativeItems: Snippet[];
+  characterItems: Snippet[];
+  characterNegativeItems: Snippet[];
   positive: string;
   negative: string;
+  character: string;
+  characterNegative: string;
 }
 
 export function assembleSnippets(
@@ -130,12 +146,22 @@ export function assembleSnippets(
   }
   const positiveItems = items.filter((s) => s.target === "positive");
   const negativeItems = items.filter((s) => s.target === "negative");
+  const characterItems = items.filter((s) => s.target === "character");
+  const characterNegativeItems = items.filter(
+    (s) => s.target === "characterNegative",
+  );
   return {
     items,
     positiveItems,
     negativeItems,
+    characterItems,
+    characterNegativeItems,
     positive: joinFragments(positiveItems.map((s) => s.content)),
     negative: joinFragments(negativeItems.map((s) => s.content)),
+    character: joinFragments(characterItems.map((s) => s.content)),
+    characterNegative: joinFragments(
+      characterNegativeItems.map((s) => s.content),
+    ),
   };
 }
 
@@ -161,6 +187,19 @@ export function presetFromAssembly(
   if (values.prompt) saved.push("prompt");
   if (values.quality) saved.push("quality");
   if (values.negative) saved.push("negative");
+  if (assembled.character || assembled.characterNegative) {
+    values.roles = [
+      {
+        name: "",
+        prompt: assembled.character,
+        negative: assembled.characterNegative,
+        x: 50,
+        y: 50,
+      },
+    ];
+    if (assembled.character) saved.push("roles");
+    if (assembled.characterNegative) saved.push("roleUC");
+  }
   const base = fresh(values);
   return {
     ...base,

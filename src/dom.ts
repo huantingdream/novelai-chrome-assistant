@@ -477,6 +477,9 @@ export async function apply(p: Preset, ask = false) {
 export async function applyPromptParts(parts: {
   positive?: string;
   negative?: string;
+  character?: string;
+  characterNegative?: string;
+  roleIndex?: number;
   mode: "replace" | "append";
 }) {
   const old = await capture(false);
@@ -487,6 +490,9 @@ export async function applyPromptParts(parts: {
   const wantNeg = parts.negative?.trim()
     ? mergePromptText(old.negative, parts.negative, parts.mode)
     : undefined;
+  const hasChar = Boolean(
+    parts.character?.trim() || parts.characterNegative?.trim(),
+  );
   if (wantPos !== undefined) {
     if (write(base(), wantPos)) clearComposition();
     else errors.add("正向词");
@@ -494,13 +500,80 @@ export async function applyPromptParts(parts: {
   if (wantNeg !== undefined) {
     if (!write(negative(), wantNeg)) errors.add(labels.negative);
   }
-  if (wantPos !== undefined || wantNeg !== undefined) {
-    await sleep(100);
+  let targetIdx = -1;
+  let wantCharPos: string | undefined;
+  let wantCharNeg: string | undefined;
+  if (hasChar) {
+    const requested =
+      typeof parts.roleIndex === "number" && Number.isInteger(parts.roleIndex)
+        ? parts.roleIndex
+        : 0;
+    if (requested < 0) {
+      if (roles().length >= 22 || !(await addRole(parts.character || "")))
+        errors.add("新增角色");
+      else targetIdx = roles().length - 1;
+    } else {
+      const clamped = Math.min(requested, 21);
+      while (roles().length <= clamped) {
+        if (!(await addRole(parts.character || ""))) break;
+      }
+      if (roles().length <= clamped) errors.add(`角色 #${clamped + 1}`);
+      else targetIdx = clamped;
+    }
+    if (targetIdx >= 0) {
+      const root = roles()[targetIdx];
+      const boxes = () => many(".ProseMirror", root);
+      if (boxes().every((e) => !e.getBoundingClientRect().width)) {
+        const buttons = many("button", root.firstElementChild ?? root);
+        if (buttons.length === 5) buttons[4].click();
+        await sleep(220);
+      }
+      const selected = boxes().findIndex(shown);
+      const activate = async (index: number) => {
+        const el = boxes()[index];
+        if (el && !shown(el)) {
+          const button = many("button", root).find((b) =>
+            (index === 0 ? /^Prompt$/i : /^Undesired Content$/i).test(value(b)),
+          );
+          button?.click();
+          await sleep();
+        }
+        return boxes()[index];
+      };
+      if (parts.character?.trim()) {
+        const el = await activate(0);
+        wantCharPos = mergePromptText(value(el), parts.character, parts.mode);
+        if (!write(el, wantCharPos)) errors.add("人物正向词");
+      }
+      if (parts.characterNegative?.trim()) {
+        const el = await activate(1);
+        wantCharNeg = mergePromptText(
+          value(el),
+          parts.characterNegative,
+          parts.mode,
+        );
+        if (!write(el, wantCharNeg)) errors.add("人物反向词");
+      }
+      if (selected >= 0) await activate(selected);
+    }
+  }
+  if (wantPos !== undefined || wantNeg !== undefined || targetIdx >= 0) {
+    await sleep(targetIdx >= 0 ? 280 : 100);
     const read = await capture(false);
     if (wantPos !== undefined && read.prompt.trim() !== wantPos.trim())
       errors.add("正向词");
     if (wantNeg !== undefined && read.negative.trim() !== wantNeg.trim())
       errors.add(labels.negative);
+    if (targetIdx >= 0) {
+      const r = read.roles[targetIdx];
+      if (wantCharPos !== undefined && r?.prompt.trim() !== wantCharPos.trim())
+        errors.add("人物正向词");
+      if (
+        wantCharNeg !== undefined &&
+        r?.negative.trim() !== wantCharNeg.trim()
+      )
+        errors.add("人物反向词");
+    }
   }
   return [...errors];
 }

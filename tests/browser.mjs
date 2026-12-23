@@ -789,18 +789,13 @@ try {
     await panel.bringToFront();
     await press("预设");
     await panel.getByRole("button", { name: "词块拼装" }).click();
-    const createSnippet = async (
-      name,
-      category,
-      content,
-      isNegative = false,
-    ) => {
+    const createSnippet = async (name, category, content, targetBtn) => {
       await press("新建词块");
       await panel.getByLabel("词块名称").fill(name);
       await panel.getByLabel("所属分类").selectOption(category);
-      if (isNegative)
+      if (targetBtn)
         await panel
-          .getByRole("button", { name: "反向提示词（负面词）" })
+          .getByRole("button", { name: targetBtn, exact: true })
           .click();
       await panel.getByLabel("词块提示词内容").fill(content);
       await press("保存词块");
@@ -813,27 +808,66 @@ try {
     await createSnippet("俯视镜头", "视角", "from above, dynamic angle");
     await createSnippet("银发", "外貌", "silver hair");
     await createSnippet("红瞳", "外貌", "red eyes");
-    await createSnippet("基础去畸形", "反向词", "lowres, bad hands", true);
-    assert.equal((await state()).snippets.length, 5);
-    // Pick multiple snippets (including 2 in same category '外貌') and assemble
+    await createSnippet(
+      "基础去畸形",
+      "反向词",
+      "lowres, bad hands",
+      "基础反向",
+    );
+    await createSnippet(
+      "少女主体",
+      "人物词",
+      "1girl, school uniform",
+      "人物正向",
+    );
+    await createSnippet("角色负面", "人物反向", "extra fingers", "人物反向");
+    assert.equal((await state()).snippets.length, 7);
+    // Inject a synthetic character prompt box on the synthetic page for character snippet verification
+    await page.evaluate(() => {
+      const box = document.createElement("div");
+      box.id = "test-char-box";
+      box.className = "character-prompt-input";
+      box.innerHTML =
+        '<input value="Alice"><div contenteditable="true" class="ProseMirror">standing</div><div contenteditable="true" class="ProseMirror"></div>';
+      document.body.append(box);
+    });
+    // Pick multiple snippets across base positive/negative and character positive/negative
     for (const label of [
       "淡彩水彩",
       "俯视镜头",
       "银发",
       "红瞳",
       "基础去畸形",
+      "少女主体",
+      "角色负面",
     ]) {
       await panel.getByRole("button", { name: "加入拼装 " + label }).click();
     }
     assert.equal(
-      (await panel.getByLabel("正向拼接预览").innerText()).trim(),
+      (
+        await panel.getByLabel("正向拼接预览", { exact: true }).innerText()
+      ).trim(),
       "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
     );
     assert.equal(
-      (await panel.getByLabel("反向拼接预览").innerText()).trim(),
+      (
+        await panel.getByLabel("反向拼接预览", { exact: true }).innerText()
+      ).trim(),
       "lowres, bad hands",
     );
-    // Append preserves existing draft on page
+    assert.equal(
+      (
+        await panel.getByLabel("人物正向拼接预览", { exact: true }).innerText()
+      ).trim(),
+      "1girl, school uniform",
+    );
+    assert.equal(
+      (
+        await panel.getByLabel("人物反向拼接预览", { exact: true }).innerText()
+      ).trim(),
+      "extra fingers",
+    );
+    // Append preserves existing draft on page and appends character prompt + character negative
     await press("追加到页面");
     await panel
       .getByRole("status")
@@ -847,7 +881,13 @@ try {
       .locator(".prompt-input-box-undesired-content .ProseMirror:visible")
       .first();
     assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
-    // Replace only positive when negative is deselected, keeping page negative intact
+    const charBoxes = page.locator("#test-char-box .ProseMirror");
+    assert.equal(
+      (await charBoxes.nth(0).innerText()).trim(),
+      "standing, 1girl, school uniform",
+    );
+    assert.equal((await charBoxes.nth(1).innerText()).trim(), "extra fingers");
+    // Replace only positive + character when negative is deselected, keeping page negative intact
     await panel.getByRole("button", { name: "移出 基础去畸形" }).click();
     await press("覆盖填入");
     await panel
@@ -859,11 +899,18 @@ try {
       "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
     );
     assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
-    // Restore original draft before subsequent reconnect check
+    assert.equal(
+      (await charBoxes.nth(0).innerText()).trim(),
+      "1girl, school uniform",
+    );
+    // Clean up injected synthetic character box and restore draft before subsequent reconnect check
     await page.bringToFront();
+    await page.evaluate(() =>
+      document.getElementById("test-char-box")?.remove(),
+    );
     await prompt.fill("keep this draft");
     await panel.bringToFront();
-    // Save assembly as a full preset
+    // Save assembly as a full preset (includes character prompt & negative)
     await press("存为整套预设");
     assert.equal(
       await panel.getByLabel("画风", { exact: true }).inputValue(),
@@ -873,10 +920,18 @@ try {
       await panel.getByLabel("主体提示词", { exact: true }).inputValue(),
       "from above, dynamic angle, silver hair, red eyes",
     );
+    assert.equal(
+      await panel.getByPlaceholder("角色提示词").first().inputValue(),
+      "1girl, school uniform",
+    );
+    assert.equal(
+      await panel.getByPlaceholder("角色负面词").first().inputValue(),
+      "extra fingers",
+    );
     await press("取消编辑");
     await press("用量");
     console.log(
-      "modular prompt snippets, multi-select assembly and preset conversion OK",
+      "modular prompt snippets (base + character), multi-select assembly and preset conversion OK",
     );
     // A fresh site page can identify the signed-in account without replacing
     // an editor that was already open when the extension was installed.
@@ -1060,17 +1115,18 @@ try {
         path,
         dataURL,
         async () => {
-        await ctx.close();
-        ctx = await launch();
-        const page = ctx.pages()[0] || (await ctx.newPage());
-        const panel = await ctx.newPage();
-        await page.route("https://novelai.net/image", (r) =>
-          r.fulfill({ contentType: "text/html", body: "<main>Test</main>" }),
-        );
-        await page.goto("https://novelai.net/image");
-        await panel.goto(ext);
-        return { page, panel };
-      });
+          await ctx.close();
+          ctx = await launch();
+          const page = ctx.pages()[0] || (await ctx.newPage());
+          const panel = await ctx.newPage();
+          await page.route("https://novelai.net/image", (r) =>
+            r.fulfill({ contentType: "text/html", body: "<main>Test</main>" }),
+          );
+          await page.goto("https://novelai.net/image");
+          await panel.goto(ext);
+          return { page, panel };
+        },
+      );
   }
   assert.deepEqual(errors, []);
 } finally {

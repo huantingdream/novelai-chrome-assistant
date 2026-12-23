@@ -37,7 +37,8 @@ function makeSnippet(
   name: string,
   category: string,
   content: string,
-  target: "positive" | "negative" = "positive",
+  target:
+    "positive" | "negative" | "character" | "characterNegative" = "positive",
 ): Snippet {
   return {
     ...freshSnippet(category, target),
@@ -94,21 +95,49 @@ test("mergePromptText supports replace and append without clobbering untouched s
   assert.equal(mergePromptText("", "silver hair", "append"), "silver hair");
 });
 
-test("presetFromAssembly routes style, quality, prompt, and negative cleanly", () => {
+test("presetFromAssembly routes style, quality, prompt, negative, and character prompts cleanly", () => {
   const style = makeSnippet("厚涂", "画风", "impasto, painterly");
   const qual = makeSnippet("高画质", "质量词", "masterpiece, best quality");
   const pose = makeSnippet("坐姿", "姿势", "sitting on chair");
   const uc = makeSnippet("基础负面", "反向词", "bad anatomy", "negative");
-  const assembled = assembleSnippets(
-    [style.id, pose.id, qual.id, uc.id],
-    [style, qual, pose, uc],
+  const charPos = makeSnippet(
+    "银发少女",
+    "人物词",
+    "1girl, silver hair",
+    "character",
   );
+  const charPose = makeSnippet("微笑", "人物词", "gentle smile", "character");
+  const charUc = makeSnippet(
+    "角色去糊",
+    "人物反向",
+    "mutated hands",
+    "characterNegative",
+  );
+  const assembled = assembleSnippets(
+    [style.id, pose.id, qual.id, uc.id, charPos.id, charPose.id, charUc.id],
+    [style, qual, pose, uc, charPos, charPose, charUc],
+  );
+  assert.equal(assembled.character, "1girl, silver hair, gentle smile");
+  assert.equal(assembled.characterNegative, "mutated hands");
   const draft = presetFromAssembly(assembled);
   assert.equal(draft.values.style, "impasto, painterly");
   assert.equal(draft.values.prompt, "sitting on chair");
   assert.equal(draft.values.quality, "masterpiece, best quality");
   assert.equal(draft.values.negative, "bad anatomy");
-  assert.deepEqual(draft.saved, ["style", "prompt", "quality", "negative"]);
+  assert.equal(draft.values.roles.length, 1);
+  assert.equal(
+    draft.values.roles[0].prompt,
+    "1girl, silver hair, gentle smile",
+  );
+  assert.equal(draft.values.roles[0].negative, "mutated hands");
+  assert.deepEqual(draft.saved, [
+    "style",
+    "prompt",
+    "quality",
+    "negative",
+    "roles",
+    "roleUC",
+  ]);
 });
 
 test("custom categories, renaming, and optimistic locking in db helpers", () => {

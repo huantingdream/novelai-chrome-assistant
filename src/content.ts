@@ -91,6 +91,13 @@ function install() {
           const errors = await applyPromptParts({
             positive: typeof m.positive === "string" ? m.positive : "",
             negative: typeof m.negative === "string" ? m.negative : "",
+            character: typeof m.character === "string" ? m.character : "",
+            characterNegative:
+              typeof m.characterNegative === "string"
+                ? m.characterNegative
+                : "",
+            roleIndex:
+              typeof m.roleIndex === "number" ? m.roleIndex : undefined,
             mode: m.mode === "replace" ? "replace" : "append",
           });
           if (errors.length) note("未应用：" + errors.join("、"));
