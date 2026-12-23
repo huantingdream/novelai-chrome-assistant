@@ -30,7 +30,15 @@ test("only approved origins and response paths", () => {
 });
 test("ZIP, JSON, stream finals only, no thumbnails or text", () => {
   assert.equal(
-    images(zipSync({ "1.png": png, "2.png": png, "notes.txt": png })).length,
+    images(
+      zipSync({
+        "1.png": png,
+        "2.png": png,
+        "notes.txt": png,
+        "preview.png": png,
+        "thumbnail_1.png": png,
+      }),
+    ).length,
     2,
   );
   assert.equal(images(encode(JSON.stringify([as64(png)]))).length, 1);
@@ -45,6 +53,11 @@ test("ZIP, JSON, stream finals only, no thumbnails or text", () => {
       ),
     ),
     [png],
+  );
+  assert.equal(
+    images(encode(JSON.stringify([{ type: "preview", image: as64(png) }])))
+      .length,
+    0,
   );
   assert.equal(seed(png), undefined);
 });

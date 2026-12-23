@@ -25,3 +25,15 @@ test("foreign fields do not survive validation", () => {
   assert.equal("login" in r, false);
   assert.equal("credential" in r.settings!, false);
 });
+
+test("concurrent deletion and offline edit can recover the edited version", () => {
+  const p = { ...fresh(), name: "sample" };
+  const a = { items: [change({ ...p, deleted: true })], settings: defaults() };
+  const edit = change({ ...p, name: "recovered" });
+  const remote = { schema: 1 as const, owner, items: [edit] };
+  assert.equal(merge(a, remote).length, 1);
+  resolveVersion(a, edit, "other");
+  assert.equal(a.items[0].name, "recovered");
+  assert.ok(!a.items[0].deleted);
+  assert.equal(merge(a, remote).length, 0);
+});

@@ -57,3 +57,35 @@ test("remote duplicate, network failure after successful upload, retry, name con
   assert.equal(await send(), "file_1.png");
   assert.equal(files.size, 2);
 });
+
+test("never enable writes on a server ignoring conditional PUT", async (t) => {
+  const methods: string[] = [];
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async (_url: string, init: RequestInit) => {
+      methods.push(String(init.method));
+      return new Response(null, { status: init.method === "PUT" ? 201 : 204 });
+    },
+  );
+  const client = new Dav(
+    "https://example.invalid",
+    "fixture",
+    "",
+    async () => true,
+  );
+  await assert.rejects(() => client.verifyConditions("new"), Pause);
+  assert.deepEqual(methods, ["PUT", "PUT", "PUT", "DELETE"]);
+});
+test("authentication, storage full, temporary errors and rate limits", async (t) => {
+  let status = 401;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status }),
+  );
+  const c = new Dav("https://example.invalid", "fixture", "", async () => true);
+  for (status of [401, 403, 507]) await assert.rejects(() => c.check(), Pause);
+  for (status of [408, 423, 429, 503])
+    await assert.rejects(() => c.check(), Temporary);
+});

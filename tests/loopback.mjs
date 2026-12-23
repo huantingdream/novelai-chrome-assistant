@@ -45,6 +45,7 @@ export async function loopback(profile, source) {
     )
     .digest("base64");
   const files = new Map();
+  const control = { failNext: false };
   const auth =
     "Basic " + Buffer.from("fixture:session-test").toString("base64");
   const etag = (b) => '"' + createHash("sha256").update(b).digest("hex") + '"';
@@ -68,6 +69,10 @@ export async function loopback(profile, source) {
               .join("") +
             "</d:multistatus>",
         );
+      if (req.method === "PUT" && control.failNext && path.endsWith(".png")) {
+        control.failNext = false;
+        return done(401);
+      }
       const old = files.get(path);
       if (req.method === "DELETE") {
         files.delete(path);
@@ -99,13 +104,23 @@ export async function loopback(profile, source) {
     hash,
     url: "https://127.0.0.1:" + server.address().port + "/root/",
     files,
+    control,
     close: () => {
       server.closeAllConnections();
       server.close();
     },
   };
 }
-export async function verifyDav(fixture, page, panel, u, png, path, dataURL) {
+export async function verifyDav(
+  fixture,
+  page,
+  panel,
+  u,
+  png,
+  path,
+  dataURL,
+  restart,
+) {
   const { owner } = u;
   const call = (op, x = {}) =>
     panel.evaluate(
@@ -135,19 +150,77 @@ export async function verifyDav(fixture, page, panel, u, png, path, dataURL) {
   await page.waitForTimeout(400);
   assert.equal((await call("state")).unlocked, false);
   await call("dav", { ...cfg, remember: true });
+  await panel.evaluate(async (owner) => {
+    const db = await new Promise((resolve) => {
+      const op = indexedDB.open("novelai-studio");
+      op.onsuccess = () => resolve(op.result);
+    });
+    const root = await navigator.storage.getDirectory();
+    for (const t of ["local", "folder"]) {
+      const handle = await root.getDirectoryHandle("account-" + t, {
+        create: true,
+      });
+      const tx = db.transaction("system", "readwrite");
+      tx.objectStore("system").put({ handle, id: t }, owner + "/" + t);
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+    }
+    db.close();
+  }, owner);
   await call("settings", {
     owner,
     settings: {
       ...u.settings,
-      archive: { ...u.settings.archive, dest: ["dav"] },
+      archive: { ...u.settings.archive, dest: ["local", "folder", "dav"] },
     },
   });
+  fixture.control.failNext = true;
   await visit(path);
   const getPhotos = () =>
     [...fixture.files.entries()].filter(([p]) => p.endsWith(".png"));
+  for (let i = 0; i < 40 && getPhotos().length < 3; i++)
+    await page.waitForTimeout(200);
+  await page.waitForTimeout(350);
+  assert.equal(getPhotos().length, 3);
+  const backlog = (await call("state")).jobs;
+  assert.equal(backlog.length, 12);
+  assert.equal(
+    backlog.filter((j) => j.state === "paused" && j.target === "dav").length,
+    1,
+  );
+  assert.equal(backlog.filter((j) => j.state === "done").length, 11);
+  ({ page, panel } = await restart());
+  assert.equal((await call("state")).owner, "local");
+  await page.route(dataURL, (r) =>
+    r.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: {
+        information: { accountCreatedAt: 1700000000 },
+        subscription: { tier: 3 },
+      },
+    }),
+  );
+  const alt = "https://api.novelai.net/user/information";
+  await page.route(alt, (r) =>
+    r.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { accountCreatedAt: 1800000000 },
+    }),
+  );
+  await visit(alt);
+  await page.waitForTimeout(400);
+  assert.equal((await call("state")).jobs.length, 0);
+  assert.equal(getPhotos().length, 3);
+  await visit(dataURL);
   for (let i = 0; i < 40 && getPhotos().length < 4; i++)
     await page.waitForTimeout(200);
+  await page.waitForTimeout(450);
   assert.equal(getPhotos().length, 4);
+  const completed = await call("state");
+  assert.equal(completed.jobs.filter((j) => j.state === "done").length, 12);
+  assert.ok(completed.unlocked);
+  console.log(
+    "12 targets: 1 auth interruption, browser restart, B isolated, A resumed OK",
+  );
   for (const [p, b] of getPhotos()) {
     assert.ok(p.includes("/" + owner + "/images/"));
     assert.deepEqual(b, Buffer.from(png, "base64"));

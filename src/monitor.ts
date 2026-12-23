@@ -16,10 +16,16 @@ export async function monitor(m: any) {
       : before;
   const meter = reading.parse(m.meter);
   if (owner !== before) await chrome.storage.session.set({ owner });
-  if (!Object.keys(meter).length || owner === "local") return;
+  if (owner === "local") return;
+  if (!Object.keys(meter).length) {
+    if (owner !== before) await chrome.action.setBadgeText({ text: "" });
+    return { owner };
+  }
   let fresh: string[] = [];
   const u = await edit(owner, (u) => {
-    u.meter = { ...u.meter, ...meter, at: Date.now() };
+    const existing =
+      u.meter.at && Date.now() - u.meter.at < 12 * 3600e3 ? u.meter : {};
+    u.meter = { ...existing, ...meter, at: Date.now() };
     const next = alerts(u.meter, u.settings);
     fresh = next.filter((item) => !u.alerts.includes(item));
     u.alerts = next;

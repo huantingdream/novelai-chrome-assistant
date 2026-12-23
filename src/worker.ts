@@ -11,6 +11,9 @@ chrome.alarms.create("resume", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "resume") void drain();
 });
+chrome.tabs.onRemoved.addListener((tab) => {
+  void chrome.storage.session.remove("tab:" + tab);
+});
 chrome.runtime.onStartup.addListener(() => void drain());
 import { active, edit, save, configure, user } from "./db.ts";
 import { isImagePage } from "./wire.ts";
@@ -55,17 +58,31 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   } else if (
     s.tab?.id &&
     s.url &&
-    new URL(s.url).origin === "https://novelai.net" &&
-    isImagePage(new URL(s.url).pathname)
+    new URL(s.url).origin === "https://novelai.net"
   ) {
+    const key = "tab:" + s.tab.id;
+    const bound = (await chrome.storage.session.get(key))[key] as
+      { owner: string; document?: string } | undefined;
+    const verified = bound?.owner === owner && bound?.document === s.documentId;
     if (m.op === "meter" || m.op === "reset") {
+      if (m.op === "meter" && !m.account && !verified) return;
+      if (m.op === "reset" && m.passive && bound && bound.owner !== owner)
+        return;
       const data = await monitor(m);
+      if (m.op === "reset") await chrome.storage.session.remove(key);
+      else if (data?.owner && m.account)
+        await chrome.storage.session.set({
+          [key]: { owner: data.owner, document: s.documentId },
+        });
       if (data?.owner && owner !== data.owner) {
         void drain(true);
         void sync();
       }
       return data;
     }
+    if (!isImagePage(new URL(s.url).pathname)) throw Error("请打开生图页");
+    if ((owner !== "local" && !verified) || (m.owner && m.owner !== owner))
+      throw Error("此标签页的账号尚未核对，请刷新生图页");
     if (m.op === "begin") return begin(owner, s.tab.id, m);
     if (["piece", "image", "finish"].includes(m.op))
       return collect(owner, s.tab.id, m);
@@ -73,7 +90,10 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       const u = await user(owner);
       return {
         owner,
-        p: u.items.find((x) => x.id === u.selected && !x.deleted) ?? null,
+        p:
+          u.items.find(
+            (x) => x.id === (m.current ?? u.selected) && !x.deleted,
+          ) ?? null,
         prefs: u.settings,
       };
     }

@@ -81,6 +81,8 @@ export async function begin(owner: string, tab: number, m: any) {
   await put("system", "batch/" + tab + ":" + m.id, batch);
 }
 export async function collect(owner: string, tab: number, m: any) {
+  if (typeof m.id !== "string" || !/^[0-9a-f-]{36}$/.test(m.id))
+    throw Error("无效的批次");
   const key = "batch/" + tab + ":" + m.id;
   let entry = unfinished.get(key);
   if (!entry) {
@@ -117,7 +119,7 @@ export async function collect(owner: string, tab: number, m: any) {
       batch.name,
       batch.id,
       index,
-      seed(b) ?? (batch.seed === undefined ? undefined : batch.seed + index),
+      seed(b) ?? (index === 0 ? batch.seed : undefined),
       ext,
     );
     const tx = (await db).transaction(
@@ -151,17 +153,15 @@ export async function collect(owner: string, tab: number, m: any) {
       };
       await tx.objectStore("jobs").put(job, id);
     }
-    await tx
-      .objectStore("events")
-      .put(
-        {
-          id: batch.id,
-          time: batch.completed,
-          count: batch.count,
-          cost: batch.cost,
-        },
-        owner + "/" + batch.id,
-      );
+    await tx.objectStore("events").put(
+      {
+        id: batch.id,
+        time: batch.completed,
+        count: batch.count,
+        cost: batch.cost,
+      },
+      owner + "/" + batch.id,
+    );
     await tx.done;
     return;
   }
@@ -254,8 +254,7 @@ async function processJob(j: Job) {
     if (j.target === "dav") {
       const { l, client } = await connection(j.owner);
       if (!l.media) throw new Pause("请在 WebDAV 设置开启原图上传");
-      if (j.binding && j.binding !== l.id)
-        throw new Pause("目标已变更，请核对后重试");
+      if (j.binding !== l.id) throw new Pause("目标已变更，请核对后重试");
       j.binding = l.id;
       j.actual = await client.upload(
         "NovelAI/" + j.owner + "/images/" + j.path,
@@ -298,7 +297,11 @@ export async function drain(resume = false) {
         await storage.delete("system", key);
       }
     }
-    const list = await all<Job>("jobs", owner);
+    const list = (await all<Job>("jobs", owner)).sort(
+      (a, b) =>
+        Number(a.target === "dav") - Number(b.target === "dav") ||
+        a.time - b.time,
+    );
     for (const j of list) {
       if (
         resume &&

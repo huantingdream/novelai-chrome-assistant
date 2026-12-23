@@ -13,6 +13,7 @@ import { api } from "./client.ts";
 let running = false,
   loaded = false,
   local: Preset | null | undefined,
+  mask: Preset["apply"] | undefined,
   owner = "",
   lastRoute = "";
 function note(text: string) {
@@ -24,16 +25,19 @@ function note(text: string) {
   setTimeout(() => el.remove(), 4200);
 }
 async function form() {
-  const f = await api<Form>("form");
+  let f = await api<Form>("form", {
+    current: local === undefined ? undefined : (local?.id ?? ""),
+  });
   if (owner && owner !== f.owner) {
     local = undefined;
+    mask = undefined;
+    f = await api<Form>("form");
     clearComposition();
     loaded = false;
   }
   owner = f.owner;
-  if (local === undefined) local = f.p;
-  if (local !== undefined && local?.id === f.p?.id) local = f.p;
-  return { ...f, p: local === undefined ? f.p : local };
+  local = mask && f.p ? { ...f.p, apply: mask } : f.p;
+  return { ...f, p: local };
 }
 async function set(p: Preset, ask: boolean) {
   if (running) throw Error("请等待当前预设完成");
@@ -57,6 +61,7 @@ chrome.runtime.onMessage.addListener((m, s, done) => {
     if (m.owner && m.owner !== f.owner) throw Error("账号已切换");
     if (m.op === "read") return capture();
     if (m.op === "apply") {
+      mask = m.partial ? m.p?.apply : undefined;
       local = m.p;
       loaded = true;
       if (local) return set(local, f.prefs.policy.model === "ask");
@@ -79,8 +84,8 @@ async function welcome() {
     lastRoute = location.pathname;
   }
   if (loaded || running || !ready()) return;
-  loaded = true;
   const f = await form();
+  loaded = true;
   if (!f.p || f.p.mode === "lock") return;
   const cur = await capture(false);
   if (cur.prompt || cur.negative || cur.roles.length) {
@@ -98,6 +103,10 @@ setInterval(() => {
   if (chrome.runtime?.id) void welcome().catch(() => {});
 }, 1500);
 // One user gesture, at most one submission; no timers or automatic generations.
+let price: { value?: number; time: number } | undefined;
+function rememberQuote() {
+  price = { value: quote(), time: Date.now() };
+}
 function before(e: Event) {
   if (!e.isTrusted || !isImagePage(location.pathname)) return;
   if (
@@ -117,16 +126,21 @@ function before(e: Event) {
     !e.target.closest("[data-prompt-input],.ProseMirror,textarea")
   )
     return;
+  rememberQuote();
   if (!local || local.mode === "restore") return;
   e.preventDefault();
   e.stopImmediatePropagation();
   if (running) return;
   void (async () => {
     const f = await form();
-    if (!f.p) return;
+    if (!f.p) {
+      note("当前预设已停用，请核对后再生成");
+      return;
+    }
     const warnings = await set(f.p, f.prefs.policy.model === "ask");
     if (warnings.length && f.prefs.policy.model === "ask") return;
     if (warnings.some((w) => /取消|暂停|请核对|正向词/.test(w))) return;
+    rememberQuote();
     if (button.isConnected && !button.matches(":disabled") && f.owner === owner)
       button.click();
   })().catch((e) => note(e.message));
@@ -139,8 +153,7 @@ window.addEventListener("message", (e) => {
   if (
     e.source !== window ||
     e.origin !== location.origin ||
-    e.data?.bus !== bus ||
-    !isImagePage(location.pathname)
+    e.data?.bus !== bus
   )
     return;
   const d = e.data,
@@ -150,12 +163,15 @@ window.addEventListener("message", (e) => {
       pending.clear();
       loaded = false;
       local = undefined;
+      mask = undefined;
+      owner = "";
       clearComposition();
     }
     void api(d.kind, { meter: d.meter, account: d.account })
       .then((r) => {
         if (r?.owner && owner !== r.owner) {
           local = undefined;
+          mask = undefined;
           loaded = false;
           owner = r.owner;
           clearComposition();
@@ -164,16 +180,25 @@ window.addEventListener("message", (e) => {
       .catch(() => {});
     return;
   }
-  if (typeof id !== "string" || id.length !== 36) return;
+  if (
+    !isImagePage(location.pathname) ||
+    typeof id !== "string" ||
+    id.length !== 36
+  )
+    return;
   if (d.kind === "start") {
-    const cost = quote(),
+    const cost =
+        (price && Date.now() - price.time < 4000 ? price.value : undefined) ??
+        quote(),
       chosen = local?.id;
+    price = undefined;
     const task = (async () => {
       const f = await form();
       const id = crypto.randomUUID();
       const seed = (await capture(false).catch(() => null))?.seed;
       await api("begin", {
         id,
+        owner: f.owner,
         preset: chosen ?? f.p?.id,
         cost,
         seed: seed ? Number(seed) : undefined,
@@ -181,7 +206,10 @@ window.addEventListener("message", (e) => {
       return id;
     })();
     pending.set(id, task);
-    task.catch(() => pending.delete(id));
+    task.catch(() => {
+      pending.delete(id);
+      note("未能核对当前账号，未启动归档，请手动下载原图");
+    });
     setTimeout(() => pending.delete(id), 5 * 60 * 1000);
   } else if (d.kind === "result" || d.kind === "failed") {
     const task = pending.get(id);
@@ -215,9 +243,52 @@ window.addEventListener("message", (e) => {
 });
 
 let seen: number | undefined;
+let guest = false;
+window.addEventListener(
+  "click",
+  (e) => {
+    if (
+      e.isTrusted &&
+      e.target instanceof Element &&
+      /^(log out|sign out|退出登录|ログアウト)$/i.test(
+        e.target.closest("button,[role=menuitem]")?.textContent?.trim() ?? "",
+      )
+    ) {
+      void api("reset").catch(() => {});
+      pending.clear();
+      local = undefined;
+      mask = undefined;
+      loaded = false;
+      owner = "";
+      clearComposition();
+    }
+  },
+  true,
+);
 setInterval(() => {
   if (!chrome.runtime?.id || !isImagePage(location.pathname) || !ready())
     return;
+  const login = Array.from(document.querySelectorAll("button")).some(
+    (b) =>
+      b.offsetWidth &&
+      /^(log in|登录|ログイン)$/i.test(b.textContent?.trim() ?? ""),
+  );
+  if (guest && login && document.visibilityState === "visible") {
+    if (owner !== "local")
+      void api("reset", { passive: true })
+        .then(() => {
+          owner = "local";
+          loaded = false;
+          local = undefined;
+          mask = undefined;
+          pending.clear();
+          clearComposition();
+        })
+        .catch(() => {});
+    return;
+  }
+  guest = login;
+  if (login) return;
   const total = balance();
   if (total === undefined || seen === total) return;
   seen = total;

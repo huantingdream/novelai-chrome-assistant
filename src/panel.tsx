@@ -100,6 +100,9 @@ function Editor({
   close: () => void;
   run: Run;
 }) {
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
   const [p, set] = useState(init),
     f = p.values;
   const patch = (x: Partial<Fields>) => set({ ...p, values: { ...f, ...x } });
@@ -371,6 +374,51 @@ function Editor({
   );
 }
 export type Run = (fn: () => Promise<string | void>) => void;
+function FieldChoice({
+  p,
+  submit,
+}: {
+  p: Preset;
+  submit: (value: Preset) => void;
+}) {
+  const [mask, setMask] = useState(p.apply);
+  return (
+    <details className="choose">
+      <summary>按项应用</summary>
+      <small>仅在当前标签页生效，刷新后恢复默认勾选。</small>
+      <div className="row wrap">
+        {p.saved.map((k) => (
+          <button
+            key={k}
+            aria-pressed={mask.includes(k)}
+            className={"chip" + (mask.includes(k) ? " on" : "")}
+            onClick={() =>
+              setMask(
+                mask.includes(k) ? mask.filter((x) => x !== k) : [...mask, k],
+              )
+            }
+          >
+            {mask.includes(k) && <Check />}
+            {labels[k]}
+          </button>
+        ))}
+      </div>
+      <div className="row">
+        <button className="link" onClick={() => setMask([])}>
+          清除勾选
+        </button>
+        <span className="spacer" />
+        <button
+          disabled={!mask.length}
+          className="primary"
+          onClick={() => submit({ ...p, apply: mask })}
+        >
+          套用所选 {mask.length} 项
+        </button>
+      </div>
+    </details>
+  );
+}
 function App() {
   const [state, setState] = useState<State>(),
     [editing, setEdit] = useState<Preset>(),
@@ -408,9 +456,9 @@ function App() {
   };
   if (!state) return <main>{toast || "正在打开绘图助手…"}</main>;
   const { items, owner, selected } = state;
-  const apply = (p: Preset | null) =>
+  const apply = (p: Preset | null, partial = false) =>
     run(async () => {
-      const errors = await page("apply", { p, owner });
+      const errors = await page("apply", { p, owner, partial });
       await api("select", { id: p?.id ?? "", owner });
       return errors?.length
         ? "未应用：" + errors.join("、")
@@ -586,8 +634,21 @@ function App() {
                         <ChevronRight />
                       </button>
                     </div>
+                    <FieldChoice
+                      key={p.rev}
+                      p={p}
+                      submit={(chosen) => apply(chosen, true)}
+                    />
                   </section>
                 ))}
+                {state.settings.archive.dest.includes("local") &&
+                  !state.dirs.local && (
+                    <button className="wide" onClick={() => setTab(3)}>
+                      <Cloud />
+                      设置原图保存目录
+                      <ChevronRight />
+                    </button>
+                  )}
                 <small className="foot">
                   {owner === "local"
                     ? "本机模式 · 登录后刷新生图页以识别账号"

@@ -2,6 +2,7 @@ import { get, put, del, active, db } from "./db.ts";
 import { Dav, Pause, address } from "./dav.ts";
 export interface Link {
   id: string;
+  grant: string;
   url: string;
   login: string;
   remember: boolean;
@@ -54,7 +55,7 @@ export async function connection(owner: string) {
     password,
     async () =>
       owner === (await active()) &&
-      (await get("system", keyOf(owner)))?.id === l.id,
+      (await get("system", keyOf(owner)))?.grant === l.grant,
   );
   return { l, client };
 }
@@ -64,7 +65,11 @@ export async function configureLink(owner: string, m: any) {
   if (m.op === "forget") {
     if (old) {
       await chrome.storage.session.remove(sessionOf(old.id));
-      await put("system", keyOf(owner), { ...old, remember: false });
+      await put("system", keyOf(owner), {
+        ...old,
+        remember: false,
+        grant: crypto.randomUUID(),
+      });
     }
     await del("system", pwOf(owner));
     return;
@@ -77,6 +82,7 @@ export async function configureLink(owner: string, m: any) {
   if (!password) throw new Pause("请填写应用密码");
   const l: Link = {
     login,
+    grant: crypto.randomUUID(),
     url: url.href,
     id: same ? old.id : crypto.randomUUID(),
     remember: !!m.remember,

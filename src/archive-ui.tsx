@@ -1,3 +1,4 @@
+import { features } from "./features.ts";
 import { DavUI, Conflicts } from "./dav-ui.tsx";
 import { useState } from "react";
 import {
@@ -263,6 +264,18 @@ export function LocalSettings({ state, run }: Props) {
           </label>
         ))}
       </section>
+      {features
+        .filter((f) => !f.enabled)
+        .map((f) => (
+          <section key={f.id}>
+            <div className="row">
+              <b>{f.title}</b>
+              <span className="spacer" />
+              <small>预留</small>
+            </div>
+            <small>尚未启用，不读取故事正文。</small>
+          </section>
+        ))}
       <button
         className="wide primary sticky"
         onClick={() =>

@@ -1,7 +1,6 @@
 import { unzipSync } from "fflate";
 export const bus = "nai-studio-v1";
-export const isImagePage = (path: string) =>
-  /^\/(?:[a-z]{2}\/)?images?(?:\/|$)/i.test(path);
+export { imagePage as isImagePage } from "./features.ts";
 export function channel(url: string) {
   const u = new URL(url);
   if (
@@ -93,8 +92,17 @@ export function images(bytes: Uint8Array): Uint8Array[] {
   if (bytes[0] === 80 && bytes[1] === 75) {
     let budget = 96 * 1024 * 1024;
     const zip = unzipSync(bytes, {
-      filter: (f) =>
-        /\.(png|webp|jpe?g)$/i.test(f.name) && (budget -= f.originalSize) >= 0,
+      filter: (f) => {
+        if (
+          !/\.(png|webp|jpe?g)$/i.test(f.name) ||
+          /(^|[/_.-])(preview|thumb(nail)?|intermediate)([\d/_.-]|$)/i.test(
+            f.name,
+          )
+        )
+          return false;
+        if ((budget -= f.originalSize) < 0) throw Error("原图超出暂存限制");
+        return true;
+      },
     });
     return Object.values(zip).filter((b) => format(b));
   }
@@ -105,6 +113,12 @@ export function images(bytes: Uint8Array): Uint8Array[] {
       typeof x === "string"
         ? x
         : (x?.image ?? x?.base64 ?? x?.data?.image ?? x?.data);
+    if (
+      /^(?:preview|intermediate|progress|thumbnail)$/i.test(
+        x?.event_type ?? x?.type ?? "",
+      )
+    )
+      return;
     if (typeof value === "string") {
       const b = bytes64(value);
       if (format(b)) out.push(b);

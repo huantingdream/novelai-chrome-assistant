@@ -38,3 +38,14 @@ test("unchecked fields are removed from saved data, not just hidden", () => {
   assert.equal(s.values.negative, "");
   assert.equal(relation(change(p), change(p)), "conflict");
 });
+
+test("switching only style preserves existing quality and subject", () => {
+  const a = fresh({ ...blank(), prompt: "cat", style: "oil", quality: "best" });
+  const first = compose(a, blank());
+  const b = fresh({ ...blank(), style: "ink" });
+  b.apply = ["style"];
+  assert.equal(
+    compose(b, { ...blank(), prompt: first.output }, first).output,
+    "ink, cat, best",
+  );
+});

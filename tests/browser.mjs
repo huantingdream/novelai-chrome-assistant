@@ -1,3 +1,31 @@
+import { crc32, deflateSync } from "node:zlib";
+import { createHash } from "node:crypto";
+// Valid PNG with a synthetic tEXt block large enough for two extension messages.
+function sample() {
+  const word = (v) => {
+    const b = Buffer.alloc(4);
+    b.writeUInt32BE(v);
+    return b;
+  };
+  const chunk = (type, body) => {
+    const data = Buffer.concat([Buffer.from(type), body]);
+    return Buffer.concat([word(body.length), data, word(crc32(data))]);
+  };
+  const meta = JSON.stringify({
+    seed: 101,
+    description: "test".repeat(110000),
+  });
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk(
+      "IHDR",
+      Buffer.concat([word(1), word(1), Buffer.from([8, 6, 0, 0, 0])]),
+    ),
+    chunk("tEXt", Buffer.from("Comment\0" + meta)),
+    chunk("IDAT", deflateSync(Buffer.from([0, 0, 200, 130, 255]))),
+    chunk("IEND", Buffer.alloc(0)),
+  ]).toString("base64");
+}
 import { loopback, verifyDav } from "./loopback.mjs";
 import { chromium } from "playwright";
 import { strict as assert } from "node:assert";
@@ -102,7 +130,13 @@ try {
   await press("保存预设");
   await prompt.click();
   await page.keyboard.type(" test");
-  await press("应用");
+  await press("应用").catch(async (e) => {
+    console.log(
+      errors,
+      (await panel.locator("body").innerText()).slice(0, 160),
+    );
+    throw e;
+  });
   await status();
   await page.waitForTimeout(600);
   const result = await prompt.innerText();
@@ -128,6 +162,110 @@ try {
   await panel.getByText("海岸水彩", { exact: true }).waitFor();
   await snap(panel, "presets");
   console.log("preset read / apply / reload OK");
+  const send = async (op, x = {}) =>
+    panel.evaluate(
+      async (msg) => {
+        const r = await chrome.runtime.sendMessage(msg);
+        if (r.error) throw Error(r.error);
+        return r.data;
+      },
+      { op, ...x },
+    );
+  const [saved] = (await send("state")).items;
+  if (live) {
+    const p = {
+      ...saved,
+      values: {
+        ...saved.values,
+        roles: [
+          {
+            name: "Pilot",
+            prompt: "pilot, silver hat",
+            negative: "scarf",
+            x: 50,
+            y: 50,
+          },
+        ],
+      },
+      saved: ["roles", "roleUC", "positions"],
+      apply: ["roles", "roleUC", "positions"],
+    };
+    p.values.custom = true;
+    p.values.roles[0].x = 30;
+    p.values.roles.push({
+      name: "Runner",
+      prompt: "runner, blue shirt",
+      negative: "hat",
+      x: 70,
+      y: 50,
+    });
+    await send("save", { p });
+    await panel.reload();
+    await press("重新应用");
+    await status();
+    await panel.getByRole("status").waitFor({ timeout: 8000 });
+    await page.waitForTimeout(400);
+    const fields = await page
+      .locator(".character-prompt-input:visible .ProseMirror")
+      .allTextContents();
+    console.log(
+      "role fields:",
+      fields,
+      "panel",
+      await panel.getByRole("status").allTextContents(),
+    );
+    const ui = await panel.getByRole("status").allTextContents();
+    await press("从页面保存");
+    await panel.getByPlaceholder("角色名").first().waitFor();
+    const coords = await panel
+      .getByLabel("X", { exact: true })
+      .evaluateAll((ns) => ns.map((el) => el.value));
+    console.log("custom positions", coords);
+    assert.deepEqual(coords, ["30", "70"]);
+    assert.ok(!ui.some((t) => t.includes("未应用")));
+    await snap(page, "roles");
+    assert.deepEqual(
+      fields.map((x) => x.trim()),
+      ["pilot, silver hat", "scarf", "runner, blue shirt", "hat"],
+    );
+  } else {
+    await panel.locator("summary").first().click();
+    await press("清除勾选");
+    await press("画风");
+    await prompt.fill("cliffside");
+    await press("套用所选 1 项");
+    await page.waitForTimeout(350);
+    assert.equal((await prompt.innerText()).trim(), "watercolor, cliffside");
+    await send("save", { p: { ...saved, mode: "lock" } });
+    await panel.reload();
+    await press("重新应用");
+    await page.waitForTimeout(350);
+    await page.bringToFront();
+    await page.evaluate(() => {
+      window.actions = [];
+      document
+        .querySelector("button")
+        .addEventListener("click", () =>
+          window.actions.push(
+            document.querySelector(".ProseMirror").innerText.trim(),
+          ),
+        );
+    });
+    await prompt.fill("replaced");
+    await page.getByRole("button", { name: /Generate/ }).click();
+    await page.waitForTimeout(400);
+    await prompt.fill("replaced");
+    await prompt.press("Control+Enter");
+    await page.waitForTimeout(400);
+    assert.deepEqual(await page.evaluate(() => window.actions), [
+      "watercolor, lighthouse",
+      "watercolor, lighthouse",
+    ]);
+    console.log(
+      "style-only mask, generation button and shortcut with single activation OK",
+    );
+    await panel.bringToFront();
+  }
 
   if (!live) {
     await panel.evaluate(async () => {
@@ -148,8 +286,7 @@ try {
     await press("网盘同步目录");
     await press("保存偏好设置");
     await panel.waitForTimeout(400);
-    const png =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    const png = sample();
     const path = "https://image.novelai.net/ai/generate-image";
     await page.route(path, (r) =>
       r.fulfill({
@@ -158,6 +295,13 @@ try {
       }),
     );
     await page.evaluate((url) => fetch(url).then((r) => r.json()), path);
+    await panel.waitForFunction(async () => {
+      const { data } = await chrome.runtime.sendMessage({ op: "state" });
+      return data.jobs.filter((j) => j.state === "done").length === 8;
+    });
+    assert.ok(
+      (await send("state")).jobs.every((j) => j.path.includes("seed101")),
+    );
     await press("任务");
     await panel.waitForTimeout(1000);
     await press("刷新");
@@ -171,7 +315,17 @@ try {
       async function list(dir) {
         let out = [];
         for await (const h of dir.values()) {
-          if (h.kind === "file") out.push((await h.getFile()).size);
+          if (h.kind === "file")
+            out.push(
+              Array.from(
+                new Uint8Array(
+                  await crypto.subtle.digest(
+                    "SHA-256",
+                    await (await h.getFile()).arrayBuffer(),
+                  ),
+                ),
+              ).join("-"),
+            );
           else out.push(...(await list(h)));
         }
         return out;
@@ -184,8 +338,16 @@ try {
       );
     });
     assert.deepEqual(files, [
-      Array(4).fill(Buffer.from(png, "base64").length),
-      Array(4).fill(Buffer.from(png, "base64").length),
+      Array(4).fill(
+        Array.from(
+          createHash("sha256").update(Buffer.from(png, "base64")).digest(),
+        ).join("-"),
+      ),
+      Array(4).fill(
+        Array.from(
+          createHash("sha256").update(Buffer.from(png, "base64")).digest(),
+        ).join("-"),
+      ),
     ]);
     console.log("archive all 4 images in both folders OK");
     const state = () =>
@@ -203,6 +365,34 @@ try {
       return new Promise((resolve) => (q.onsuccess = () => resolve(q.result)));
     });
     assert.equal(photos, 0);
+    const second = {
+      ...saved,
+      id: crypto.randomUUID(),
+      rev: crypto.randomUUID(),
+      history: [],
+      name: "山景",
+      mode: "restore",
+      saved: ["prompt"],
+      apply: ["prompt"],
+      values: { ...saved.values, prompt: "mountain" },
+    };
+    await send("save", { p: second });
+    await send("select", { id: second.id });
+    assert.equal((await state()).items.length, 2);
+    await page.bringToFront();
+    await page.reload();
+    await page.waitForFunction(
+      () =>
+        document.querySelector(".ProseMirror").innerText.trim() === "mountain",
+      undefined,
+      { timeout: 4500 },
+    );
+    await page.reload();
+    await prompt.fill("keep this draft");
+    await page.waitForTimeout(1800);
+    assert.equal((await prompt.innerText()).trim(), "keep this draft");
+    console.log("two presets, auto restore and draft preservation OK");
+    await panel.bringToFront();
     const dataURL = "https://api.novelai.net/user/data";
     await page.route(dataURL, (r) =>
       r.fulfill({
@@ -234,7 +424,19 @@ try {
     await panel.reload();
     await press("用量");
     await snap(panel, "quota");
-    if (fixture) await verifyDav(fixture, page, panel, u, png, path, dataURL);
+    if (fixture)
+      await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {
+        await ctx.close();
+        ctx = await launch();
+        const page = ctx.pages()[0] || (await ctx.newPage());
+        const panel = await ctx.newPage();
+        await page.route("https://novelai.net/image", (r) =>
+          r.fulfill({ contentType: "text/html", body: "<main>Test</main>" }),
+        );
+        await page.goto("https://novelai.net/image");
+        await panel.goto(ext);
+        return { page, panel };
+      });
   }
   assert.deepEqual(errors, []);
 } finally {

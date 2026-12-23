@@ -10,19 +10,15 @@ const first = (s: string) => many(s).find(shown);
 const value = (el?: HTMLElement | null) =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
     ? el.value
-    : (el?.innerText?.trim() ?? el?.textContent?.trim() ?? "");
-const editors = () =>
-  many(".ProseMirror[contenteditable=true],textarea[placeholder]").filter(
-    shown,
-  );
+    : el?.innerText?.trim() || el?.textContent?.trim() || "";
 const base = () =>
   first(
     '.prompt-input-box-base-prompt .ProseMirror,.prompt-input-box-prompt .ProseMirror,textarea[aria-label="Prompt"]',
-  ) ?? editors()[0];
+  );
 const negative = () =>
   first(
     '.prompt-input-box-undesired-content .ProseMirror,textarea[aria-label="Undesired Content"]',
-  ) ?? editors()[1];
+  );
 const roles = () => many(".character-prompt-input").filter(shown);
 const exact = (s: string, re: RegExp) =>
   many(s).find((e) => re.test(e.textContent?.trim() || "") && shown(e));
@@ -67,7 +63,7 @@ function numberBox(k: (typeof numbers)[number]) {
       ].some((t) => t && names[k].test(t.trim())),
   );
 }
-export const ready = () => Boolean(base() && negative());
+export const ready = () => Boolean(base());
 export const generate = () =>
   many("button").find(
     (b) =>
@@ -78,6 +74,12 @@ export const generate = () =>
 export function quote() {
   const b = generate(),
     label = value(b);
+  const price = b?.matches(".image-gen-generate-button")
+    ? many("span", b)
+        .map(value)
+        .find((x) => /^[\d,]+$/.test(x.trim()))
+    : undefined;
+  if (price) return Number(price.replace(/,/g, ""));
   const match = label.match(/([\d,]+)\s*Anlas/i);
   return match ? Number(match[1].replace(/,/g, "")) : undefined;
 }
@@ -241,6 +243,33 @@ async function addRole(prompt: string) {
   await sleep(130);
   return roles().length > before;
 }
+async function fillRole(root: HTMLElement, p: Preset, i: number) {
+  const r = p.values.roles[i];
+  const boxes = () => many(".ProseMirror", root);
+  if (boxes().every((e) => !e.getBoundingClientRect().width)) {
+    const buttons = many("button", root.firstElementChild ?? root);
+    if (buttons.length === 5) buttons[4].click();
+    await sleep(220);
+  }
+  const selected = boxes().findIndex(shown);
+  const activate = async (index: number) => {
+    const el = boxes()[index];
+    if (el && !shown(el)) {
+      const button = many("button", root).find((b) =>
+        (index === 0 ? /^Prompt$/i : /^Undesired Content$/i).test(value(b)),
+      );
+      button?.click();
+      await sleep();
+    }
+    return boxes()[index];
+  };
+  if (p.apply.includes("roles")) {
+    write(root.querySelector("input") ?? undefined, r.name);
+    write(await activate(0), r.prompt);
+  }
+  if (p.apply.includes("roleUC")) write(await activate(1), r.negative);
+  if (selected >= 0) await activate(selected);
+}
 async function setPositions(f: Fields) {
   if (!f.custom) {
     const auto = exact("button", /^AI.s Choice$/i);
@@ -257,53 +286,82 @@ async function setPositions(f: Fields) {
       ok = false;
       return;
     }
-    for (const dot of nodes) {
+    const matched = (n: HTMLElement) => {
+      const pos = f.roles[Number(value(n)) - 1];
+      return (
+        pos &&
+        Math.abs(parseFloat(n.style.left) - pos.x) <= 1 &&
+        Math.abs(parseFloat(n.style.top) - pos.y) <= 1
+      );
+    };
+    // A click on another character's occupied cell can select it. Revisit after the other markers have moved.
+    for (const dot of [...nodes].reverse().concat(nodes)) {
+      const original = marks().find((n) => value(n) === value(dot));
+      if (original && matched(original)) continue;
       const pos = f.roles[Number(value(dot)) - 1];
       if (!pos) {
         ok = false;
         continue;
       }
-      let box = dot.parentElement!;
-      while (box.parentElement && box.clientWidth < 80) box = box.parentElement;
-      const rect = box.getBoundingClientRect(),
-        start = dot.getBoundingClientRect();
-      const events = [
-        "pointerdown",
-        "mousedown",
+      const selector = many(".display-grid-top button").find(
+        (b) => shown(b) && value(b.querySelector("span")) === value(dot),
+      );
+      if (!selector) {
+        ok = false;
+        continue;
+      }
+      selector.click();
+      await sleep(60);
+      const currentDot = marks().find((m) => value(m) === value(dot));
+      if (!currentDot) {
+        ok = false;
+        continue;
+      }
+      const rect = currentDot.parentElement!.getBoundingClientRect();
+      const clientX =
+        rect.x +
+        Math.max(1, Math.min(rect.width - 1, (pos.x * rect.width) / 100));
+      const clientY =
+        rect.y +
+        Math.max(1, Math.min(rect.height - 1, (pos.y * rect.height) / 100));
+      const canvas = document.elementFromPoint(clientX, clientY);
+      if (
+        !canvas?.closest(".display-grid-images") ||
+        canvas.closest("button")
+      ) {
+        ok = false;
+        continue;
+      }
+      for (const t of [
         "pointermove",
         "mousemove",
+        "pointerdown",
+        "mousedown",
         "pointerup",
         "mouseup",
-      ];
-      for (const t of events) {
-        const down = t.endsWith("down"),
-          up = t.endsWith("up");
-        const EventClass = t.startsWith("pointer") ? PointerEvent : MouseEvent;
-        dot.dispatchEvent(
-          new EventClass(t, {
+        "click",
+      ]) {
+        const E = t.startsWith("pointer") ? PointerEvent : MouseEvent;
+        canvas.dispatchEvent(
+          new E(t, {
             bubbles: true,
             cancelable: true,
-            pointerId: 1,
+            composed: true,
+            view: window,
             pointerType: "mouse",
-            buttons: up ? 0 : 1,
-            clientX: down
-              ? start.x + start.width / 2
-              : rect.x + (pos.x * rect.width) / 100,
-            clientY: down
-              ? start.y + start.height / 2
-              : rect.y + (pos.y * rect.height) / 100,
+            isPrimary: true,
+            pointerId: 1,
+            clientX,
+            clientY,
+            buttons: t.endsWith("down") ? 1 : 0,
           }),
         );
+        if (t === "mousemove" || t === "mousedown") await sleep(40);
       }
       await sleep();
-      const current = marks().find((n) => value(n) === value(dot));
-      if (
-        !current ||
-        Math.abs(parseFloat(current.style.left) - pos.x) > 1 ||
-        Math.abs(parseFloat(current.style.top) - pos.y) > 1
-      )
-        ok = false;
     }
+    const final = marks();
+    ok = final.length === f.roles.length && final.every(matched);
   });
   return ok;
 }
@@ -321,14 +379,25 @@ export async function apply(p: Preset, ask = false) {
     if (!(await choose("model", f.model))) return ["模型未切换，已暂停"];
     const current = await capture(false);
     const drift = (
-      [...numbers, "sampler", "negative", "prompt"] as const
+      [
+        ...numbers,
+        "sampler",
+        "qualityMode",
+        "ucMode",
+        "negative",
+        "prompt",
+      ] as const
     ).filter((k) => !has(k) && current[k] !== old[k]);
     if (
       drift.length ||
-      (!has("roles") && current.roles.length !== old.roles.length)
+      (!has("roles") &&
+        JSON.stringify(current.roles) !== JSON.stringify(old.roles))
     ) {
       await choose("model", old.model);
-      for (const k of numbers) if (old[k]) write(numberBox(k), old[k]);
+      for (const k of combos)
+        if (k !== "model" && old[k]) await choose(k, old[k]);
+      for (const k of numbers)
+        if (old[k] || k === "seed") write(numberBox(k), old[k]);
       write(base(), old.prompt);
       write(negative(), old.negative);
       return ["切换模型影响未选字段，已尝试恢复原模型，请核对页面"];
@@ -345,6 +414,7 @@ export async function apply(p: Preset, ask = false) {
   if (has("style") || has("quality") || has("prompt")) {
     const composed = compose(p, old, last);
     if (write(base(), composed.output)) last = composed;
+    else errors.add("正向词");
   }
   if (has("negative") && !write(negative(), f.negative))
     errors.add(labels.negative);
@@ -358,19 +428,13 @@ export async function apply(p: Preset, ask = false) {
       errors.add("角色数量不符，保留现有角色");
     else {
       for (const [i, root] of entries.entries()) {
-        const r = f.roles[i],
-          box = many(".ProseMirror", root);
-        if (has("roles")) {
-          write(root.querySelector("input") ?? undefined, r.name);
-          write(box[0], r.prompt);
-        }
-        if (has("roleUC")) write(box[1], r.negative);
+        await fillRole(root, p, i);
       }
       if (has("positions") && entries.length && !(await setPositions(f)))
         errors.add(labels.positions);
     }
   }
-  await sleep(100);
+  await sleep(has("roles") || has("roleUC") ? 350 : 100);
   const read = await capture(false);
   if (
     last &&

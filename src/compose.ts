@@ -20,9 +20,26 @@ export function compose(p: Preset, cur: Fields, last?: Last) {
   }
   let prefix = has("style") ? p.values.style.trim() : "",
     suffix = has("quality") ? p.values.quality.trim() : "";
+  if (last) {
+    const current = cur.prompt.trim();
+    if (
+      !has("style") &&
+      last.prefix &&
+      (current === last.output || current.startsWith(last.prefix + ", "))
+    )
+      prefix = last.prefix;
+    if (
+      !has("quality") &&
+      last.suffix &&
+      (current === last.output || current.endsWith(", " + last.suffix))
+    )
+      suffix = last.suffix;
+  }
   if (has("prompt") && p.mode !== "combine") subject = p.values.prompt.trim();
   if (p.mode === "combine" && has("prompt")) {
     const [before, after] = p.values.prompt.split("{subject}");
+    if (!has("style")) prefix = "";
+    if (!has("quality")) suffix = "";
     prefix = [prefix, before?.trim().replace(/,\s*$/, "")]
       .filter(Boolean)
       .join(", ");
