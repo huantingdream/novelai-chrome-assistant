@@ -1,3 +1,4 @@
+import { trackTrial } from "./trial.ts";
 import { as64, bus, images, isImagePage } from "./wire.ts";
 import {
   visibleMeter,
@@ -16,6 +17,8 @@ function install() {
   if (world[key] === chrome.runtime.id) return;
   world[key] = chrome.runtime.id;
   const hot = document.readyState !== "loading";
+  const observe = trackTrial(performance.timeOrigin);
+  const readScreen = () => observe(visibleMeter());
   let running = false,
     loaded = false,
     local: Preset | null | undefined,
@@ -186,7 +189,7 @@ function install() {
         clearComposition();
       }
       const shown =
-        isImagePage(location.pathname) && ready() ? visibleMeter() : {};
+        isImagePage(location.pathname) && ready() ? readScreen() : {};
       void api(d.kind, {
         meter: { ...d.meter, ...(shown.trialLimit ? shown : {}) },
         account: d.account,
@@ -312,7 +315,7 @@ function install() {
     }
     guest = login;
     if (login) return;
-    const reading = visibleMeter();
+    const reading = readScreen();
     const signature = JSON.stringify(reading);
     if (signature === "{}" || (!force && signature === seen)) return;
     await api("visible", { meter: reading });

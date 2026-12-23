@@ -14,6 +14,7 @@ export const reading = z
     boost: val,
     trial: val.int(),
     trialLimit: val.int().positive(),
+    trialAt: val.max(1e14),
   })
   .partial();
 export const event = z.object({

@@ -87,10 +87,13 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     if (m.op === "visible" && isImagePage(new URL(s.url).pathname)) {
       const meter = reading.parse(m.meter);
       if (verified && owner !== "local") await monitor({ op: "meter", meter });
-      else if (owner === "local" && meter.trialLimit !== undefined)
-        await chrome.storage.session.set({
-          screen: { meter, at: Date.now(), tab: s.tab.id },
-        });
+      else if (owner === "local" && meter.trialLimit !== undefined) {
+        const prior = await screen(owner);
+        if ((meter.trialAt ?? 0) >= (prior?.trialAt ?? 0))
+          await chrome.storage.session.set({
+            screen: { meter, at: Date.now(), tab: s.tab.id },
+          });
+      }
       changed();
       return;
     }

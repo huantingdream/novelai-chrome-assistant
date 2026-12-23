@@ -498,6 +498,39 @@ try {
     console.log(
       "visible trial 3/30 -> 2/30, draft and page survive reconnect OK",
     );
+    // A fresh site page can identify the signed-in account without replacing
+    // an editor that was already open when the extension was installed.
+    await ctx.route("https://novelai.net/image", (r) =>
+      r.fulfill({
+        contentType: "text/html",
+        body: '<script>fetch("https://api.novelai.net/user/data")</script>',
+      }),
+    );
+    await ctx.route(dataURL, (r) =>
+      r.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: {
+          information: { accountCreatedAt: 1700000000 },
+          subscription: { tier: 0 },
+        },
+      }),
+    );
+    await panel.evaluate(() => chrome.storage.session.clear());
+    await panel.bringToFront();
+    await press("核对账号 · 不刷新当前页");
+    const probeStatus = panel.getByRole("status");
+    await probeStatus.waitFor({ timeout: 26000 });
+    assert.match(await probeStatus.innerText(), /已核对当前账号/);
+    assert.equal((await state()).owner, u.owner);
+    assert.equal((await state()).meter.trial, 2);
+    assert.equal((await prompt.innerText()).trim(), "keep this draft");
+    assert.equal(
+      ctx.pages().filter((p) => p.url() === "https://novelai.net/image").length,
+      1,
+    );
+    console.log(
+      "account verified in a temporary tab, original draft untouched",
+    );
     if (fixture)
       await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {
         await ctx.close();

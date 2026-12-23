@@ -30,6 +30,7 @@ export interface Meter {
   boost?: number;
   trial?: number;
   trialLimit?: number;
+  trialAt?: number;
   at?: number;
 }
 export const numeric = (v: unknown) =>

@@ -15,6 +15,18 @@ export function parseTrial(input: string): Meter | undefined {
   if (trial > trialLimit || trialLimit === 0) return;
   return { tier: "Paper", trial, trialLimit };
 }
+// A ping or a focus change must not make an old tab's counter look new.
+export function trackTrial(openedAt: number) {
+  let last = "",
+    observed = openedAt;
+  return (meter: Meter, now = Date.now()): Meter => {
+    if (meter.trialLimit === undefined) return meter;
+    const value = meter.trial + "/" + meter.trialLimit;
+    if (last && last !== value) observed = now;
+    last = value;
+    return { ...meter, trialAt: observed };
+  };
+}
 export function combineMeter(
   prior: Meter,
   update: Meter,
@@ -30,12 +42,17 @@ export function combineMeter(
   if (out.tier && out.tier !== "Paper") {
     delete out.trial;
     delete out.trialLimit;
+    delete out.trialAt;
   } else if (
     current.trialLimit !== undefined &&
-    update.trialLimit === undefined
+    (update.trialLimit === undefined ||
+      (update.trialAt ?? now) < (current.trialAt ?? 0))
   ) {
     out.trial = current.trial;
     out.trialLimit = current.trialLimit;
+    out.trialAt = current.trialAt;
+  } else if (update.trialLimit !== undefined) {
+    out.trialAt = Math.min(update.trialAt ?? now, now);
   }
   return out;
 }
