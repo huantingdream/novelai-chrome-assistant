@@ -74,7 +74,7 @@ export function PromptTools({
     <section className="prompt-tools">
       <div className="row">
         <WandSparkles />
-        <h3>正向提示词</h3>
+        <h3>正向提示词工作台</h3>
         <span className="spacer" />
         {canSplit && (
           <button className="link" onClick={split}>
@@ -98,10 +98,10 @@ export function PromptTools({
       <small>
         {(canSplit && notice) ||
           (fromPage && canSplit
-            ? "未单独识别的词会保留在主体栏。"
+            ? "未单独识别的词将保留在主体栏。"
             : keepOrder
-              ? "完整应用时保留原词序。手动修改后按下方三栏拼接。"
-              : "按画风、主体、质量词的顺序拼接。")}
+              ? "完整套用时保留原词序；调整词项后按画风 → 主体 → 质量词拼接。"
+              : "按画风 → 主体 → 质量词顺序拼接输出。")}
       </small>
       <div className="split-tabs">
         <button aria-pressed={!originalView} onClick={() => setOriginal(false)}>
@@ -124,7 +124,7 @@ export function PromptTools({
       <details className="split-list">
         <summary>
           <ChevronDown />
-          逐词调整<small>可直接修改下方三栏</small>
+          逐词调整<small>或直接编辑下方三栏</small>
         </summary>
         <div>
           {tags.slice(0, limit).map(({ key, tag, i }) => (
@@ -151,7 +151,9 @@ export function PromptTools({
             </label>
           ))}
           {tags.length > limit && (
-            <button onClick={() => setLimit(limit + 100)}>显示更多词</button>
+            <button className="wide" onClick={() => setLimit(limit + 100)}>
+              显示更多词
+            </button>
           )}
         </div>
       </details>

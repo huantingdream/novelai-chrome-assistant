@@ -1,20 +1,42 @@
 import { exportAll, importAll } from "./import-store.ts";
 import { driveSyncState, setDriveSync, syncDrive } from "./drive-sync.ts";
-import { connectDrive, driveLink } from "./drive-auth.ts";
+import {
+  chromeSyncState,
+  scheduleChromeSync,
+  setChromeSync,
+  syncChrome,
+  watchChromeSync,
+} from "./chrome-sync.ts";
+import {
+  connectDrive,
+  driveConfigState,
+  driveLink,
+  setCustomDriveClient,
+} from "./drive-auth.ts";
 import { attach, verify, screen, changed } from "./attach.ts";
+import { registerSidePanel, resetGlobalSidePanel } from "./sidepanel.ts";
 import { reading } from "./usage.ts";
-chrome.runtime.onInstalled.addListener(() => {
-  void attach();
-});
 import { configureLink, linkState } from "./vault.ts";
-import { all, put, get } from "./db.ts";
+import { all, put, get, active, edit, save, configure, user } from "./db.ts";
 import { sync, resolveConflict } from "./sync.ts";
-chrome.alarms.create("dataSync", { periodInMinutes: 5 });
-chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "dataSync") void sync().finally(() => syncDrive());
-});
 import { monitor, stats } from "./monitor.ts";
 import { queueState, drain, begin, collect, retry } from "./queue.ts";
+import { isImagePage } from "./wire.ts";
+
+registerSidePanel();
+watchChromeSync();
+
+chrome.runtime.onInstalled.addListener(() => {
+  resetGlobalSidePanel();
+  void attach();
+});
+chrome.alarms.create("dataSync", { periodInMinutes: 5 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "dataSync")
+    void sync()
+      .finally(() => syncDrive())
+      .finally(() => syncChrome());
+});
 chrome.alarms.create("resume", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
   if (a.name === "resume") void drain();
@@ -22,21 +44,34 @@ chrome.alarms.onAlarm.addListener((a) => {
 chrome.tabs.onRemoved.addListener((tab) => {
   void chrome.storage.session.remove("tab:" + tab);
 });
-chrome.runtime.onStartup.addListener(() => void drain());
-import { active, edit, save, configure, user } from "./db.ts";
-import { isImagePage } from "./wire.ts";
-chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+chrome.runtime.onStartup.addListener(() => {
+  resetGlobalSidePanel();
+  void drain();
+});
+
 async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   const owner = await active();
   if (s.url?.startsWith(chrome.runtime.getURL(""))) {
     if (m.owner && m.owner !== owner) throw Error("当前账号已变更，请重新打开");
     if (m.op === "attach") return attach();
     if (m.op === "exportAll") return exportAll(owner);
-    if (m.op === "importAll") return importAll(owner, m.raw, m.options);
+    if (m.op === "importAll") {
+      const res = await importAll(owner, m.raw, m.options);
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "setChromeSync") return setChromeSync(owner, !!m.enabled);
+    if (m.op === "syncChrome") return syncChrome(true, owner);
+    if (m.op === "setDriveClient")
+      return setCustomDriveClient(String(m.clientId ?? ""));
     if (m.op === "setDriveSync") return setDriveSync(owner, m.config, m.stats);
     if (m.op === "syncDrive") return syncDrive(true, owner);
     if (m.op === "drive") {
-      const value = await connectDrive(owner, !!m.disconnect);
+      const value = await connectDrive(
+        owner,
+        !!m.disconnect,
+        !!m.switchAccount,
+      );
       if (!m.disconnect) void drain(true);
       return value;
     }
@@ -47,7 +82,9 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       return {
         ...u,
         drive: await driveLink(owner),
+        driveConfig: await driveConfigState(),
         ...(await driveSyncState(owner)),
+        ...(await chromeSyncState(owner)),
         meter: (await screen(owner)) ?? u.meter,
         stats: await stats(u),
         ...(await linkState(owner)),
@@ -65,10 +102,12 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     if (m.op === "sync") return sync(true);
     if (m.op === "resolve") {
       await resolveConflict(owner, m.rev, m.choice);
-      const message = (await get("system", owner + "/dav"))
+      const davMsg = (await get("system", owner + "/dav"))
         ? await sync(true)
         : "";
-      return (await syncDrive(true, owner)) || message || "已处理版本冲突";
+      const driveMsg = await syncDrive(true, owner);
+      const chromeMsg = await syncChrome(true, owner);
+      return driveMsg || chromeMsg || davMsg || "已处理版本冲突";
     }
     if (
       m.op === "renew" &&
@@ -78,9 +117,16 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       return drain(false, { owner, target: m.target, binding: m.binding });
     if (m.op === "resume") return drain();
     if (m.op === "job") return retry(owner, m.id, m.action);
-    if (m.op === "save") return edit(owner, (u) => save(u, m.p));
-    if (m.op === "settings")
-      return edit(owner, (u) => configure(u, m.settings));
+    if (m.op === "save") {
+      const res = await edit(owner, (u) => save(u, m.p));
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "settings") {
+      const res = await edit(owner, (u) => configure(u, m.settings));
+      scheduleChromeSync();
+      return res;
+    }
     if (m.op === "select")
       return edit(owner, (u) => {
         u.selected = m.id;
@@ -125,7 +171,9 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         });
       if (data?.owner && owner !== data.owner) {
         void drain(true);
-        void sync().finally(() => syncDrive(false, data.owner));
+        void sync()
+          .finally(() => syncDrive(false, data.owner))
+          .finally(() => syncChrome(false, data.owner));
       }
       changed();
       return data;

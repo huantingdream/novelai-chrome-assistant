@@ -8,19 +8,22 @@ import {
   type Prefs,
 } from "./model.ts";
 import type { Meter } from "./wire.ts";
-export const db = openDB("novelai-studio", 1, {
-  upgrade(d) {
-    for (const name of [
-      "users",
-      "photos",
-      "jobs",
-      "events",
-      "system",
-      "conflicts",
-    ])
-      d.createObjectStore(name);
-  },
-});
+export const db =
+  typeof indexedDB !== "undefined"
+    ? openDB("novelai-studio", 1, {
+        upgrade(d) {
+          for (const name of [
+            "users",
+            "photos",
+            "jobs",
+            "events",
+            "system",
+            "conflicts",
+          ])
+            d.createObjectStore(name);
+        },
+      })
+    : (null as unknown as ReturnType<typeof openDB>);
 export const get = async <T = any>(store: string, key: string): Promise<T> =>
   (await db).get(store, key);
 export const put = async (store: string, key: string, data: unknown) =>

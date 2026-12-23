@@ -516,13 +516,11 @@ try {
       ].sort(),
     );
     const preview = async (p, text = raw) => {
-      await p
-        .getByLabel("选择备份文件")
-        .setInputFiles({
-          name: "backup.json",
-          mimeType: "application/json",
-          buffer: Buffer.from(text),
-        });
+      await p.getByLabel("选择备份文件").setInputFiles({
+        name: "backup.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(text),
+      });
     };
     await preview(panel);
     await panel.getByText("导入预览", { exact: true }).waitFor();
@@ -791,6 +789,75 @@ try {
     );
     console.log(
       "account verified in a temporary tab, original draft untouched",
+    );
+    // Verify tab-scoped Side Panel isolation and Chrome Native Sync + Custom Drive Client
+    const otherTab = await ctx.newPage();
+    await otherTab.goto("about:blank");
+    const sidePanelCheck = await panel.evaluate(async () => {
+      const globalOpts = await chrome.sidePanel.getOptions({});
+      const [naiTab] = await chrome.tabs.query({
+        url: "https://novelai.net/*",
+      });
+      const allTabs = await chrome.tabs.query({ currentWindow: true });
+      const blankTab = allTabs.find((t) => t.id !== naiTab.id);
+      await chrome.sidePanel.setOptions({
+        tabId: naiTab.id,
+        path: "index.html?tab=" + naiTab.id,
+        enabled: true,
+      });
+      const naiOpts = await chrome.sidePanel.getOptions({ tabId: naiTab.id });
+      const otherOpts = await chrome.sidePanel.getOptions({
+        tabId: blankTab.id,
+      });
+      return { globalOpts, naiOpts, otherOpts };
+    });
+    assert.equal(sidePanelCheck.globalOpts.enabled, false);
+    assert.equal(sidePanelCheck.naiOpts.enabled, true);
+    assert.match(sidePanelCheck.naiOpts.path, /^index\.html\?tab=\d+$/);
+    assert.equal(sidePanelCheck.otherOpts.enabled, false);
+    await otherTab.close();
+
+    await send("save", {
+      owner: u.owner,
+      p: {
+        ...second,
+        id: crypto.randomUUID(),
+        rev: crypto.randomUUID(),
+        history: [],
+        name: "Chrome云同步预设",
+      },
+    });
+    await press("设置");
+    await press("开启 Chrome 同步");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "Chrome 账号同步完成" })
+      .waitFor();
+    const syncKeys = await panel.evaluate(async () =>
+      Object.keys(await chrome.storage.sync.get(null)),
+    );
+    assert.ok(
+      syncKeys.some((k) => k.startsWith("nai:c1:") && k.endsWith(":m")),
+    );
+    assert.ok(
+      syncKeys.some((k) => k.startsWith("nai:c1:") && k.endsWith(":0")),
+    );
+    await press("立即同步 Chrome");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "Chrome 云端已是最新" })
+      .waitFor();
+    await assert.rejects(() =>
+      send("setDriveClient", { clientId: "invalid-client" }),
+    );
+    await send("setDriveClient", {
+      clientId: "1234567890-customtest.apps.googleusercontent.com",
+    });
+    assert.equal((await state()).driveConfig.mode, "custom");
+    await send("setDriveClient", { clientId: "" });
+    await snap(panel, "settings-m3");
+    console.log(
+      "tab-scoped sidePanel, Chrome native sync and zero-rebuild custom Drive client config OK",
     );
     if (fixture)
       await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {

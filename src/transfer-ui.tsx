@@ -6,11 +6,109 @@ import {
   RefreshCw,
   Cloud,
   FileJson,
+  Chrome,
 } from "lucide-react";
 import { api, type State } from "./client.ts";
 import type { Run } from "./panel.tsx";
 import { readBackup, limit, type Choices, type Backup } from "./transfer.ts";
+import { MAX_SYNC_BYTES } from "./chrome-sync.ts";
+
 type Props = { state: State; run: Run };
+
+export function ChromeSyncCard({ state, run }: Props) {
+  const { chromeSync, chromeStatus, owner } = state;
+  const enabled = !!chromeSync?.enabled;
+  const usedKb = chromeStatus?.bytes
+    ? Math.max(0.1, Math.round((chromeStatus.bytes / 1024) * 10) / 10)
+    : 0;
+  const maxKb = Math.round(MAX_SYNC_BYTES / 1024);
+  return (
+    <section className="google-card">
+      <div className="row">
+        <span className={"google-badge" + (enabled ? " mint" : "")}>
+          <Chrome />
+        </span>
+        <div className="grow">
+          <h3>Chrome 账号云同步</h3>
+          <small>免 API · 跟随浏览器已登录的 Google 账号同步预设与偏好</small>
+        </div>
+        <span
+          className={
+            "tag-pill " +
+            (enabled ? (chromeStatus?.halt ? "amber" : "mint") : "")
+          }
+        >
+          {enabled ? (chromeStatus?.halt ? "已暂停" : "已开启") : "零配置"}
+        </span>
+      </div>
+      {owner === "local" ? (
+        <small className="transfer-note">
+          请先在「用量」页核对 NovelAI 账号，确保预设按账号安全隔离后再开启。
+        </small>
+      ) : (
+        <>
+          {enabled && chromeStatus?.bytes !== undefined && (
+            <div style={{ margin: "10px 0 4px" }}>
+              <div className="row">
+                <small>云端压缩占用</small>
+                <span className="spacer" />
+                <small>
+                  {usedKb} / {maxKb} KB
+                </small>
+              </div>
+              <progress
+                className="m3-bar"
+                max={MAX_SYNC_BYTES}
+                value={chromeStatus.bytes}
+                style={{ marginTop: 4 }}
+              />
+            </div>
+          )}
+          <div className="row wrap">
+            {!enabled ? (
+              <button
+                className="primary"
+                onClick={() =>
+                  run(() => api("setChromeSync", { owner, enabled: true }))
+                }
+              >
+                开启 Chrome 同步
+              </button>
+            ) : (
+              <>
+                <button
+                  className="tonal"
+                  onClick={() => run(() => api("syncChrome", { owner }))}
+                >
+                  <RefreshCw />
+                  立即同步 Chrome
+                </button>
+                <button
+                  className="link"
+                  onClick={() =>
+                    run(() => api("setChromeSync", { owner, enabled: false }))
+                  }
+                >
+                  停止同步
+                </button>
+              </>
+            )}
+          </div>
+          {chromeStatus && (
+            <small className={chromeStatus.halt ? "transfer-note" : ""}>
+              {chromeStatus.message} ·{" "}
+              {new Date(chromeStatus.at).toLocaleString()}
+            </small>
+          )}
+          <small>
+            保存预设时自动增量同步（需两端使用相同扩展 ID
+            并开启浏览器扩展同步）。原图与海量统计请配合下方 Google Drive。
+          </small>
+        </>
+      )}
+    </section>
+  );
+}
 
 function ImportPreview({
   state,
@@ -70,7 +168,7 @@ function ImportPreview({
             </div>
           </details>
           <label>
-            同名或同一预设
+            同名或同一预设处理
             <select
               value={options.strategy}
               onChange={(e) =>
@@ -98,9 +196,7 @@ function ImportPreview({
           {toggle("foreign", "确认将配置导入当前账号")}
         </>
       )}
-      <small>
-        不会删除其他预设或修改当前网页。导入的归档规则会影响后续新图，已开启的数据同步也会同步新内容。
-      </small>
+      <small>不会删除现有预设或覆盖当前网页草稿。</small>
       <div className="row wrap">
         <button
           className="primary"
@@ -145,15 +241,15 @@ export function Transfer({ state, run }: Props) {
   return (
     <section className="transfer">
       <div className="row">
-        <Archive />
-        <h3>备份与迁移</h3>
-        <span className="spacer" />
-        <small>{state.items.length} 套预设</small>
+        <span className="google-badge">
+          <Archive />
+        </span>
+        <div className="grow">
+          <h3>本地备份与迁移</h3>
+          <small>打包预设、全局偏好与生图统计为单个 JSON 文件</small>
+        </div>
+        <span className="tag-pill">{state.items.length} 套</span>
       </div>
-      <p>
-        将全部已保存预设、偏好、归档规则和生图统计打包到一个 JSON
-        文件，在其他电脑导入。
-      </p>
       <div className="row transfer-buttons">
         <button className="primary" onClick={exportAll}>
           <Download />
@@ -182,11 +278,11 @@ export function Transfer({ state, run }: Props) {
         }}
       />
       <small>
-        备份含明文提示词。图片、草稿、密码和授权不打包。新设备需重新选择目录、连接网盘。
+        文件含明文提示词；不含原图、草稿与连接凭据。也可直接导入单个同步快照文件。
       </small>
       {state.owner === "local" && (
         <small className="transfer-note">
-          当前是本机空间。要迁移账号数据，请先在「用量」核对账号。
+          当前处于本机空间；如需迁移特定账号的数据，请先到「用量」核对账号。
         </small>
       )}
       {file && (
@@ -201,6 +297,7 @@ export function Transfer({ state, run }: Props) {
     </section>
   );
 }
+
 export function DriveSyncControls({ state, run }: Props) {
   const { driveSync: current, driveStatus: status, owner } = state;
   const [config, setConfig] = useState<boolean>(!!current?.config);
@@ -211,11 +308,15 @@ export function DriveSyncControls({ state, run }: Props) {
     <article className="drive-sync">
       <div className="row">
         <Cloud />
-        <b>跨设备同步</b>
+        <b>Drive 跨设备同步</b>
         <span className="spacer" />
-        <small>
+        <span
+          className={
+            "tag-pill " + (active ? (status?.halt ? "amber" : "mint") : "")
+          }
+        >
           {active ? (status?.halt ? "已暂停" : "已开启") : "未开启"}
-        </small>
+        </span>
       </div>
       <label className="row">
         <input
@@ -223,7 +324,7 @@ export function DriveSyncControls({ state, run }: Props) {
           checked={config}
           onChange={(e) => setConfig(e.target.checked)}
         />
-        同步预设、提示词与全局偏好
+        同步预设、提示词与全局偏好（无容量瓶颈）
       </label>
       <label className="row">
         <input
@@ -231,13 +332,8 @@ export function DriveSyncControls({ state, run }: Props) {
           checked={stats}
           onChange={(e) => setStats(e.target.checked)}
         />
-        同步 Drive 生图统计
+        同步 Drive 生图消耗统计
       </label>
-      <small>
-        使用此 Google Drive 的专属目录，以明文 JSON 每 5
-        分钟双向合并一次。两端需登录相同的 NovelAI 和 Google
-        账号，并分别开启同步。
-      </small>
       <div className="row wrap">
         {(!active || dirty) && (
           <button
@@ -269,7 +365,7 @@ export function DriveSyncControls({ state, run }: Props) {
         </small>
       )}
       <small>
-        与图片直传分开设置。冲突可在「任务」里处理，停止同步不会删除云端文件。
+        每 5 分钟自动双向合并，冲突进入「任务」对比，停止不删云端文件。
       </small>
     </article>
   );

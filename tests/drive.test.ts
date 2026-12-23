@@ -1,8 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DriveClient, scope, type Reservation } from "../src/drive.ts";
+import { parseWebAuthRedirect, validClientId } from "../src/drive-auth.ts";
 import { Pause, Temporary } from "../src/dav.ts";
 import { defaults, prefs } from "../src/model.ts";
+
+test("validate custom OAuth client IDs and WebAuthFlow redirect callbacks", () => {
+  assert.equal(
+    validClientId("123456789-abc123def.apps.googleusercontent.com"),
+    true,
+  );
+  assert.equal(validClientId("not-a-google-client"), false);
+  assert.equal(validClientId("https://evil.example/client"), false);
+
+  const ok = parseWebAuthRedirect(
+    `https://ext.chromiumapp.org/oauth2#state=nonce1&access_token=tok_123&expires_in=3600&scope=${encodeURIComponent(scope)}`,
+    "nonce1",
+  );
+  assert.equal(ok.token, "tok_123");
+  assert.ok(ok.expiresAt > Date.now() + 3400_000);
+
+  // CSRF state mismatch rejected
+  assert.throws(
+    () =>
+      parseWebAuthRedirect(
+        `https://ext.chromiumapp.org/oauth2#state=wrong&access_token=tok_123&scope=${encodeURIComponent(scope)}`,
+        "nonce1",
+      ),
+    /状态校验失败/,
+  );
+  // Missing drive.file scope rejected
+  assert.throws(
+    () =>
+      parseWebAuthRedirect(
+        "https://ext.chromiumapp.org/oauth2#state=nonce1&access_token=tok_123&scope=email",
+        "nonce1",
+      ),
+    /drive\.file/,
+  );
+  // User denied consent
+  assert.throws(
+    () =>
+      parseWebAuthRedirect(
+        "https://ext.chromiumapp.org/oauth2#state=nonce1&error=access_denied",
+        "nonce1",
+      ),
+    /取消或拒绝/,
+  );
+});
 
 test("enable all four destinations with per-file scope", () => {
   const p = defaults();

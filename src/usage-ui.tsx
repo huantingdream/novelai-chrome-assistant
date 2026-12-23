@@ -1,20 +1,24 @@
 import type { State } from "./client.ts";
 import { BarChart3, Activity, Bell } from "lucide-react";
+
 const number = (value?: number) =>
   value === undefined ? "—" : value.toLocaleString("zh-CN");
+
 export function Usage({ state }: { state: State }) {
   const m = state.meter;
   const trial = m.tier === "Paper" && m.trialLimit !== undefined;
   return (
     <>
-      <div className="row">
-        <h2>当前用量</h2>
+      <div className="row title-bar">
+        <h2>额度与统计</h2>
         <span className="spacer" />
-        <small>
+        <span
+          className={"tag-pill " + (state.owner === "local" ? "amber" : "blue")}
+        >
           {state.owner === "local"
             ? "尚未识别账号"
             : "账号 " + state.owner.slice(0, 8)}
-        </small>
+        </span>
       </div>
       {state.alerts.map((a) => (
         <p className="warn" key={a}>
@@ -23,11 +27,13 @@ export function Usage({ state }: { state: State }) {
       ))}
       <section className="meter">
         <div className="row">
-          <b>{trial ? "免费试用" : m.tier || "套餐暂不可用"}</b>
+          <span className="tag-pill blue">
+            {trial ? "免费试用" : m.tier || "套餐暂不可用"}
+          </span>
           <span className="spacer" />
           <small>
             {trial
-              ? "按生图页显示"
+              ? "按生图页实时显示"
               : m.active === false
                 ? "未激活"
                 : m.expires
@@ -41,17 +47,16 @@ export function Usage({ state }: { state: State }) {
               {number(m.trial)} <small>/ {number(m.trialLimit)} 次可用</small>
             </div>
             <progress max={m.trialLimit} value={m.trial} />
-            <p>余额 {number(m.total)} Anlas · 免费次数单独计算</p>
+            <p>余额 {number(m.total)} Anlas · 试用次数与 Anlas 独立核算</p>
           </>
         ) : (
           <>
             <div className="num">
               {number(m.total)} <small>Anlas</small>
             </div>
-            <div className="row">
-              <span>订阅 {number(m.fixed)}</span>
-              <span className="spacer" />
-              <span>另购 {number(m.paid)}</span>
+            <div className="row wrap" style={{ margin: "4px 0 0" }}>
+              <span className="tag-pill">订阅 {number(m.fixed)}</span>
+              <span className="tag-pill">另购 {number(m.paid)}</span>
             </div>
             {m.tier === "Paper" && <p>等待生图页显示免费试用次数</p>}
           </>
@@ -60,46 +65,46 @@ export function Usage({ state }: { state: State }) {
           <>
             <hr />
             <div className="row">
-              <Activity /> V5 用量剩余 <span className="spacer" />
+              <Activity /> <span>V5 剩余配额</span> <span className="spacer" />
               <b>{number(m.percent)}%</b>
             </div>
-            <progress max="100" value={m.percent} />
+            <progress max="100" value={m.percent} style={{ marginTop: 6 }} />
             <small>额外用量 {number(m.boost)}%</small>
           </>
         )}
         <small>
           {m.at
-            ? "最近读取 " + new Date(m.at).toLocaleString()
-            : "打开已登录的生图页后将自动识别，无需刷新。"}
+            ? "更新于 " + new Date(m.at).toLocaleString()
+            : "打开已登录的生图页后自动同步，无需刷新页面。"}
         </small>
       </section>
-      <h3 className="row">
-        <BarChart3 /> 生图统计
-      </h3>
+      <div className="row" style={{ margin: "12px 0 8px" }}>
+        <BarChart3 />
+        <h3>生图消耗统计</h3>
+        <span className="spacer" />
+        <small>{state.settings.zone}</small>
+      </div>
       <div className="cols">
         {(["day", "month"] as const).map((k) => {
           const v = state.stats[k];
           return (
-            <section key={k}>
-              <small>{k === "day" ? "今天" : "本月"}</small>
+            <section className="stat-card" key={k}>
+              <small>{k === "day" ? "今日生成" : "本月累计"}</small>
               <div className="num">
                 {v.images} <small>张</small>
               </div>
-              <b>{v.batches} 批</b>
-              <p>
-                预计消耗
-                <br />
-                {number(v.estimated)} Anlas
-              </p>
+              <div className="row">
+                <span className="tag-pill">{v.batches} 批</span>
+                <small>{number(v.estimated)} Anlas</small>
+              </div>
               {v.unknown > 0 && <small>另有 {v.unknown} 批费用未知</small>}
             </section>
           );
         })}
       </div>
-      <small>
-        按 {state.settings.zone}{" "}
-        统计插件记录的成功批次。费用取生成时的页面报价，实际扣费以 NovelAI
-        为准。跨设备合并请在 Google Drive 或 WebDAV 开启统计同步。
+      <small style={{ marginTop: 8 }}>
+        按批次去重统计页面报价，多目标归档与重传不重复计费；实际结算以 NovelAI
+        账单为准。
       </small>
     </>
   );

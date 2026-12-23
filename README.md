@@ -8,7 +8,7 @@
 
 1. 使用桌面 Chrome 116 或更新版本。将扩展 ZIP 解压到准备长期保留的文件夹，找到直接包含 `manifest.json` 的那一级。自己构建时选择 `dist`。GitHub 的 Source code 压缩包需要先构建。
 2. 打开 `chrome://extensions/`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择该文件夹。
-3. 在 [NovelAI 生图页](https://novelai.net/image) 登录。已有生图页可直接打开侧边栏，插件会尝试连接当前页面，不必刷新。优先使用英文界面。点击 Chrome 工具栏中的绘图助手图标，打开侧边栏。在「用量」查看账号是否已识别。
+3. 在 [NovelAI 生图页](https://novelai.net/image) 登录。已有生图页可直接打开侧边栏，插件会尝试连接当前页面，不必刷新。优先使用英文界面。点击 Chrome 工具栏中的绘图助手图标，侧边栏仅在当前点击开启的 NovelAI 标签页内显示；切换到其他标签页会自动收起，切回自动恢复（在非 NovelAI 标签页点击图标会自动定位或打开生图页）。在顶栏状态胶囊或「用量」查看账号是否已识别。
 4. 打开「设置」选择并授权本地文件夹。侧边栏内无法弹出目录选择器时，点击「独立设置页」。在「全局归档规则」勾选位置，点「保存偏好设置」。重载扩展后若目录显示「需授权」，点「重新授权」即可补存同一目录的权限中断任务。
 5. 调好网页参数，点击「从页面保存」，填写名称并选择保存范围和应用范围。保存后再点「应用」。首次使用建议先核对网页回填结果。在你下次正常生图时，查看「任务」及目标文件夹，确认可以从原图导回参数。
 
@@ -27,6 +27,10 @@
 
 备份只覆盖当前空间，不含未保存草稿、图片、任务队列、未处理的冲突副本、实时余额、密码、令牌、目录授权和网盘登录信息。单份文件上限 24 MiB，最多 5,000 套预设和 150,000 批统计。也能选择单个兼容的 Drive 或 WebDAV 同步 JSON 进行恢复，删除标记不会作为预设导入。
 
+### 用 Chrome 账号原生同步（免配置 API）
+
+若只需在多台电脑间同步**预设与全局偏好**（不含原图与海量生图记录），在两台使用相同扩展 ID（如便携版）且已登录同一 Google 账号并开启扩展同步的 Chrome 中，打开「设置 → Chrome 账号云同步」点击「开启 Chrome 同步」即可，无需任何 Google Cloud 项目或 API 配置。预设经过无损压缩与分片校验存储在 `chrome.storage.sync` 中（压缩后容量上限约 84 KB），修改预设后自动增量同步，版本分歧同样进入「任务」对比处理。
+
 ### 用 Google Drive 自动同步
 
 两端使用相同的 NovelAI 账号和 Chrome 登录的 Google 账号。在「设置 → Google Drive 直传」连接后，在「跨设备同步」选中预设与偏好、统计中的一项或两项，点击「开启并同步」。要立即查看另一台电脑的修改，先在修改端点击「立即同步 Drive」，再在接收端点击同一按钮。自动同步在 Chrome 运行且账号已识别时约每 5 分钟执行。当前选用哪套预设由每台电脑单独决定。
@@ -37,21 +41,21 @@
 
 「保存」决定哪些内容会进入预设。「应用」决定默认写回哪些内容。展开某张卡片的「按项应用」，可仅针对当前标签页选择其中几项。重新应用或刷新后恢复默认范围。停用会取消自动套用，页面已有内容保留。
 
-| 模式 | 适用场景 |
-| --- | --- |
-| 打开时恢复 | 进入生图页后加载上次选中的预设。默认保留已有草稿，之后的手动编辑继续有效。 |
-| 每次生成前套用 | 在能识别的生成按钮或提示词框快捷键 Ctrl / Cmd + Enter 上，先恢复勾选项，再交给网页处理一次。 |
+| 模式              | 适用场景                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| 打开时恢复        | 进入生图页后加载上次选中的预设。默认保留已有草稿，之后的手动编辑继续有效。                   |
+| 每次生成前套用    | 在能识别的生成按钮或提示词框快捷键 Ctrl / Cmd + Enter 上，先恢复勾选项，再交给网页处理一次。 |
 | 固定词 + 自由输入 | 将画风、主体和质量词组合起来。主体模板可写成 `sunrise, {subject}, fog`，自由输入写在网页中。 |
 
 ### 自动拆分与手动调整
 
 在「预设」点「从页面保存」，扩展会在本机将正向词分到画风、主体和质量词三栏。读取和预览都不会修改网页。只有点「保存预设」才会写入预设库。已保存的旧预设不会被自动改写。
 
-| 页面中的词 | 默认分组 |
-| --- | --- |
-| `watercolor`、`anime style`、`1.2::artist: Example::` | 画风 |
-| `lighthouse`、`detailed clouds`、`||day|night||` | 主体 |
-| `masterpiece`、`best quality`、`very aesthetic` | 质量词 |
+| 页面中的词                                            | 默认分组 |
+| ----------------------------------------------------- | -------- |
+| `watercolor`、`anime style`、`1.2::artist: Example::` | 画风     |
+| `lighthouse`、`detailed clouds`、`                    |          | day | night |     | `   | 主体 |
+| `masterpiece`、`best quality`、`very aesthetic`       | 质量词   |
 
 - 打开「逐词调整」，用词旁边的下拉菜单改分类，也可以直接编辑下面三个文本框。「页面原文」用于对照，「拼接预览」随调整更新。手动向空白栏添加词时会自动勾选这栏的保存和应用。
 - 点击「还原原文」把正向词放回主体栏。只有主体有内容时可点「自动拆分」，也适用于手动输入和旧预设。
@@ -81,7 +85,7 @@
 - 对每个 NovelAI 账号创建独立子目录 `NovelAI/<账号摘要前缀>/`，下方沿用预设模板。在设置中点击「打开归档目录」可在网页查看文件。
 - 仅申请 [drive.file 范围](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)，用于管理此应用创建或用户明确选择的文件。扩展直接调用 Drive API，无需本机同步客户端或中转服务器。原图可能包含提示词等元数据。预设和统计需在「跨设备同步」另行开启。
 - [预分配文件 ID](https://developers.google.com/workspace/drive/api/guides/create-file) 用于避免中断后反复上传。上传后检查文件大小、目录和服务端提供的校验值。账号变化会暂停，授权失效时请重新连接。点击「断开连接」停止后续上传，已上传的文件不受影响。也可以在 [Google 账号](https://myaccount.google.com/connections) 撤销授权。
-- 若本机构建未配置 Google 客户端，先在 Chrome 扩展管理页取得本机的扩展 ID。在自己的 Google Cloud 项目启用 Drive API，配置 Google Auth Platform 受众和测试用户。按 [Chrome OAuth 文档](https://developer.chrome.com/docs/extensions/how-to/integrate/oauth) 创建类型为 Chrome 扩展程序的客户端，将内容 ID 绑定到本机扩展。把公开客户端 ID 单独放到仓库根目录的 `google-client.local` 文件中，或设置构建环境变量 `NAI_GOOGLE_CLIENT_ID`，再构建并在原路径重载扩展。不要填入密钥、口令或访问令牌。未指定公钥的开发者模式扩展更换路径时，ID 可能变化。
+- 若使用的构建未内置 Google 客户端 ID，无需重新编译源码：直接在「设置 → Google Drive 直传与云盘」复制面板显示的 `https://<扩展ID>.chromiumapp.org/oauth2` 回调地址，在自己的 Google Cloud 项目创建类型为「Web 应用」的 OAuth 客户端并填入该重定向 URI，然后将公开客户端 ID 粘贴到设置页保存即可直接登录（按需动态申请 `googleapis.com` 访问权限）。也可保留传统的 `google-client.local` / `NAI_GOOGLE_CLIENT_ID` 构建注入方式以使用 `chrome.identity.getAuthToken` 原生一键授权。切勿填入任何客户端密钥或访问令牌。
 - 应用使用 Chrome Identity 管理访问令牌。客户端 ID 会写入本机构建的 manifest，公开仓库不包含个人客户端信息。无客户端 ID 构建不申请 Google API 主机权限。
 
 要自行构建固定 ID 包，请参考 [Chrome 的 manifest.key 文档](https://developer.chrome.com/docs/extensions/reference/manifest/key)。用单独的 Chrome OAuth 客户端绑定固定 ID。将 `key`（Base64 公钥）与 `client_id`（对应的公开客户端 ID）作为 JSON 对象保存在未入库的 `google-portable.local`，执行 `NAI_PORTABLE=1 NAI_OUT=build-test/portable npm run package`。不要在该文件或安装包中放入任何私钥。请勿直接替换一个使用其他 ID 的已安装扩展，先导出备份。

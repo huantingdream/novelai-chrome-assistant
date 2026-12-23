@@ -1,27 +1,27 @@
 # NovelAI 绘图助手 · 开发交接
 
-**交接版本 1.3.0**，功能基线为 [fe3a0af](https://github.com/huantingdream/novelai-chrome-assistant/commit/fe3a0af)。本次交接只调整文档、开发目录和本地文件管理，运行时版本不变。后续开发以当前 Git 记录为准。
+**交接版本 1.4.0**。1.4.0 重构为 Google Material 3 现代暗色工作台界面，改为标签页级专属侧边栏（仅当前点击开启的 NovelAI 标签页显示、切走自动收起、非生图页点击自动跳转），新增基于 `chrome.storage.sync` 的免 API Chrome 账号云同步及免重编自定义 Google OAuth 客户端登录。后续开发以当前 Git 记录为准。
 
 ## 一分钟接手
 
 - 这是面向 NovelAI 生图页的非官方 Chrome 侧栏助手。界面使用中文。扩展独立运行，没有后台服务或自建账号系统。
-- 当前可用功能包括预设、按字段应用、画风和质量词拆分、原图归档、余量与消耗统计、JSON 迁移、Google Drive 及 WebDAV 同步。用户尤其在意保留网页草稿、避免额外消耗、PNG 能重新导入参数。
+- 当前可用功能包括预设、按字段应用、画风和质量词拆分、原图归档、余量与消耗统计、JSON 迁移、Chrome 账号原生同步、Google Drive 及 WebDAV 同步。用户尤其在意保留网页草稿、避免额外消耗、PNG 能重新导入参数。
 - 已在本机启用本地目录和 Google Drive 图片归档，另已开启保存过的预设、偏好和统计同步。每台设备独立授权目录与网盘。不要把真实账号当成测试夹具。
-- 本机使用原路径的开发者模式扩展，开发目录已经迁移。**先查看本机的 `HANDOFF.local.md`，不要直接把新仓库的 dist 加载到日常 Chrome。**
+- 本机实际加载路径与构建约定**请先查看本机的 `HANDOFF.local.md`**，测试构建务必使用独立的 `NAI_OUT=build-test/...` 输出目录，避免覆盖日常 Chrome 正在使用的 `dist`。
 - [开发约定](AGENTS.md) 说明工作方式，[用户说明](README.md) 说明安装和使用，[验收记录](ACCEPTANCE.md) 列出每次测试覆盖的真实范围。尚无用户指定的下一个功能。Story 仅预留。
 
 ## 修改时从哪里入手
 
-| 场景 | 关键文件及职责 |
-| --- | --- |
-| 构建与入口 | `public/manifest.json` 注册侧栏和两种脚本环境。`scripts/build.mjs` 构建页面、worker、content、bridge，按本机配置注入 OAuth。`scripts/package.mjs` 只收集被引用的文件。 |
-| 侧栏与通信 | `src/panel.tsx` 管理预设、用量、任务、设置。`src/client.ts` 封装消息，`src/worker.ts` 分流扩展消息和网页消息。`src/attach.ts` 负责已有标签页连接与后台核对。 |
-| 提示词 | `src/model.ts` 定义字段、保存与应用范围、修订记录。`src/prompt.ts` 和 `src/prompt-ui.tsx` 实现拆分与手工调整。`src/compose.ts` 负责拼接，`src/dom.ts` 读写编辑器与表单，`src/content.ts` 处理自动应用及用户操作。 |
-| 生成与归档 | `src/bridge.ts` 在 MAIN 世界观察站点响应副本。`src/wire.ts` 过滤来源和解包。`src/export.ts` 保留或还原带参数 PNG。`src/queue.ts` 负责批次、图片分块、各目标任务、失败重试与临时数据回收。`src/paths.ts` 生成安全路径。 |
-| 账号与消耗 | `src/monitor.ts` 切换账号与提醒，`src/trial.ts` 合并带时间的试用次数，`src/usage.ts` 按时区汇总批次，`src/usage-ui.tsx` 展示。 |
-| 迁移与冲突 | `src/transfer.ts` 校验和计算导入结果，`src/import-store.ts` 事务写入，`src/transfer-ui.tsx` 预览与开关。`src/merge.ts` 处理版本关系和冲突，`src/sync.ts` 复用接收逻辑并执行 WebDAV 同步。 |
-| 云端目标 | `src/drive-auth.ts` 验证 Google 身份与绑定，`src/drive.ts` 调用 Drive API，`src/drive-data.ts` 交换快照，`src/drive-sync.ts` 管理开关、状态和串行同步。`src/dav.ts` 与 `src/vault.ts` 管理 WebDAV 和凭据。设置界面见 `archive-ui.tsx`、`dav-ui.tsx`。 |
-| 后续 Story | `src/features.ts` 有独立的禁用项。未来需明确页面、数据范围、授权与测试，再增加对应适配。 |
+| 场景       | 关键文件及职责                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 构建与入口 | `public/manifest.json` 注册侧栏和两种脚本环境。`scripts/build.mjs` 构建页面、worker、content、bridge，按本机配置注入 OAuth。`scripts/package.mjs` 只收集被引用的文件。                                                                                                                                                                                                                                                    |
+| 侧栏与通信 | `src/panel.tsx`（Material 3 暗色工作台界面）管理预设、用量、任务、设置。`src/sidepanel.ts` 控制标签页级侧边栏隔离与非生图页跳转。`src/client.ts` 按绑定 `tabId` 封装消息，`src/worker.ts` 分流扩展消息和网页消息。`src/attach.ts` 负责已有标签页连接与后台核对。                                                                                                                                                          |
+| 提示词     | `src/model.ts` 定义字段、保存与应用范围、修订记录。`src/prompt.ts` 和 `src/prompt-ui.tsx` 实现拆分与手工调整。`src/compose.ts` 负责拼接，`src/dom.ts` 读写编辑器与表单，`src/content.ts` 处理自动应用及用户操作。                                                                                                                                                                                                         |
+| 生成与归档 | `src/bridge.ts` 在 MAIN 世界观察站点响应副本。`src/wire.ts` 过滤来源和解包。`src/export.ts` 保留或还原带参数 PNG。`src/queue.ts` 负责批次、图片分块、各目标任务、失败重试与临时数据回收。`src/paths.ts` 生成安全路径。                                                                                                                                                                                                    |
+| 账号与消耗 | `src/monitor.ts` 切换账号与提醒，`src/trial.ts` 合并带时间的试用次数，`src/usage.ts` 按时区汇总批次，`src/usage-ui.tsx` 展示。                                                                                                                                                                                                                                                                                            |
+| 迁移与冲突 | `src/transfer.ts` 校验和计算导入结果，`src/import-store.ts` 事务写入，`src/transfer-ui.tsx` 预览与开关。`src/merge.ts` 处理版本关系和冲突，`src/sync.ts` 复用接收逻辑并执行 WebDAV 同步。                                                                                                                                                                                                                                 |
+| 云端目标   | `src/chrome-sync.ts` 使用 `chrome.storage.sync` 压缩分片实现免 API 预设与偏好同步。`src/drive-auth.ts` 支持内置 Chrome Identity 与免重编自定义 Web OAuth 客户端双模登录、账号切换及绑定校验，`src/drive.ts` 调用 Drive API，`src/drive-data.ts` 交换快照，`src/drive-sync.ts` 管理开关、状态和串行同步。`src/dav.ts` 与 `src/vault.ts` 管理 WebDAV 和凭据。设置界面见 `archive-ui.tsx`、`dav-ui.tsx`、`transfer-ui.tsx`。 |
+| 后续 Story | `src/features.ts` 有独立的禁用项。未来需明确页面、数据范围、授权与测试，再增加对应适配。                                                                                                                                                                                                                                                                                                                                  |
 
 ## 容易引入回归的行为
 

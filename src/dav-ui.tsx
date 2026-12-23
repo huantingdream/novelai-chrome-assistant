@@ -4,7 +4,9 @@ import type { Run } from "./panel.tsx";
 import { api, type State } from "./client.ts";
 import { address } from "./dav.ts";
 import type { Version } from "./merge.ts";
+
 type Props = { state: State; run: Run };
+
 export function DavUI({ state, run }: Props) {
   const { link, owner, unlocked, syncStatus } = state;
   const [l, set] = useState({
@@ -30,17 +32,25 @@ export function DavUI({ state, run }: Props) {
   return (
     <section>
       <div className="row">
-        <Cloud />
-        <h3>WebDAV</h3>
-        <span className="spacer" />
-        <small>{unlocked ? "已授权" : "未连接"}</small>
+        <span className="google-badge">
+          <Cloud />
+        </span>
+        <div className="grow">
+          <h3>WebDAV 私有云</h3>
+          <small>支持原图归档与条件写入同步</small>
+        </div>
+        <span className={"tag-pill " + (unlocked ? "mint" : "")}>
+          {unlocked ? "已授权" : "未连接"}
+        </span>
       </div>
       {owner === "local" ? (
-        <p>为防止账号混用，请先在 NovelAI 登录，待自动识别账号后再连接。</p>
+        <small className="transfer-note" style={{ marginTop: 8 }}>
+          为防止账号混用，请先在 NovelAI 登录并在「用量」核对账号后再配置。
+        </small>
       ) : (
         <>
           <label>
-            已有的 HTTPS 文件夹
+            HTTPS 目录地址
             <input
               type="url"
               placeholder="https://cloud.example/dav/"
@@ -48,31 +58,31 @@ export function DavUI({ state, run }: Props) {
               onChange={(e) => set({ ...l, url: e.target.value })}
             />
           </label>
-          <label>
-            用户名
-            <input
-              autoComplete="off"
-              value={l.login}
-              onChange={(e) => set({ ...l, login: e.target.value })}
-            />
-          </label>
-          <label>
-            应用密码
-            <input
-              type="password"
-              autoComplete="new-password"
-              placeholder={
-                unlocked ? "留空沿用现有密码" : "输入可撤销的应用密码"
-              }
-              value={l.password}
-              onChange={(e) => set({ ...l, password: e.target.value })}
-            />
-          </label>
+          <div className="cols">
+            <label>
+              用户名
+              <input
+                autoComplete="off"
+                value={l.login}
+                onChange={(e) => set({ ...l, login: e.target.value })}
+              />
+            </label>
+            <label>
+              应用密码
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={unlocked ? "留空沿用现有" : "可撤销应用密码"}
+                value={l.password}
+                onChange={(e) => set({ ...l, password: e.target.value })}
+              />
+            </label>
+          </div>
           {Object.entries({
-            remember: "在这台设备上记住密码",
-            media: "允许上传原图（需勾选归档位置）",
-            config: "同步预设与偏好",
-            stats: "同步生图统计",
+            remember: "在这台设备上加密记住密码",
+            media: "允许上传原图（需在归档位置勾选 WebDAV）",
+            config: "同步预设与全局偏好",
+            stats: "同步生图消耗统计",
           }).map(([k, title]) => (
             <label className="row" key={k}>
               <input
@@ -83,11 +93,17 @@ export function DavUI({ state, run }: Props) {
               {title}
             </label>
           ))}
-          <small>
-            启用上传或同步时会创建并删除一个临时空文件，检查服务器能否防止覆盖。记住密码会在本机保存加密副本，无法防范已被控制的浏览器。图片和预设可能含提示词，请只使用可信的私人目录。
-          </small>
           <div className="row wrap">
             <button onClick={save}>验证并保存连接</button>
+            {unlocked && (
+              <button
+                className="tonal"
+                onClick={() => run(() => api("sync", { owner }))}
+              >
+                <RefreshCw />
+                立即同步
+              </button>
+            )}
             {link && (
               <button
                 className="link"
@@ -103,27 +119,19 @@ export function DavUI({ state, run }: Props) {
               </button>
             )}
           </div>
-          {unlocked && (
-            <button
-              className="wide"
-              onClick={() => run(() => api("sync", { owner }))}
-            >
-              <RefreshCw />
-              立即同步
-            </button>
-          )}
           <small>
             {syncStatus
               ? syncStatus.message +
                 " · " +
                 new Date(syncStatus.at).toLocaleString()
-              : "已启用的数据每 5 分钟同步一次。请到任务页处理冲突。"}
+              : "验证时会自动探测条件写入保护；开启的数据每 5 分钟同步一次。"}
           </small>
         </>
       )}
     </section>
   );
 }
+
 export function Conflicts({ state, run }: Props) {
   return (
     <>
@@ -141,12 +149,16 @@ export function Conflicts({ state, run }: Props) {
               );
         return (
           <section key={v.rev}>
-            <b>版本冲突 · {"name" in v ? v.name : "偏好设置"}</b>
-            <details>
-              <summary>对比两份数据</summary>
-              <p>本机</p>
+            <div className="row">
+              <b>版本冲突 · {"name" in v ? v.name : "偏好设置"}</b>
+              <span className="spacer" />
+              <span className="tag-pill amber">待选择</span>
+            </div>
+            <details style={{ marginTop: 8 }}>
+              <summary>展开对比本机与云端数据</summary>
+              <p>本机版本</p>
               <pre>{show(local)}</pre>
-              <p>远端</p>
+              <p>云端版本</p>
               <pre>{show(v)}</pre>
             </details>
             <div className="row wrap">
@@ -154,9 +166,10 @@ export function Conflicts({ state, run }: Props) {
                 local: "保留本机",
                 other: "采用远端",
                 ...("id" in v && !v.deleted ? { both: "全部保留" } : {}),
-              }).map(([choice, label]) => (
+              }).map(([choice, label], idx) => (
                 <button
                   key={choice}
+                  className={idx === 0 ? "primary" : ""}
                   onClick={() =>
                     run(() =>
                       api("resolve", {
