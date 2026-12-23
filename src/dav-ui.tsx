@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Cloud, RefreshCw } from "lucide-react";
+import { Cloud, RefreshCw, ChevronDown } from "lucide-react";
 import type { Run } from "./panel.tsx";
 import { api, type State } from "./client.ts";
 import { address } from "./dav.ts";
@@ -30,105 +30,114 @@ export function DavUI({ state, run }: Props) {
       return "连接成功，已保存此设备的配置";
     });
   return (
-    <section>
-      <div className="row">
-        <span className="google-badge">
+    <details className="fold-card" open={!!unlocked || !!link?.url}>
+      <summary>
+        <span className={"google-badge" + (unlocked ? " mint" : "")}>
           <Cloud />
         </span>
         <div className="grow">
           <h3>WebDAV 私有云</h3>
-          <small>支持原图归档与条件写入同步</small>
+          <small>
+            {unlocked
+              ? link?.url || "已连接私有目录"
+              : "可选 · 原图归档与私有云同步"}
+          </small>
         </div>
         <span className={"tag-pill " + (unlocked ? "mint" : "")}>
           {unlocked ? "已授权" : "未连接"}
         </span>
-      </div>
-      {owner === "local" ? (
-        <small className="transfer-note" style={{ marginTop: 8 }}>
-          为防止账号混用，请先在 NovelAI 登录并在「用量」核对账号后再配置。
-        </small>
-      ) : (
-        <>
-          <label>
-            HTTPS 目录地址
-            <input
-              type="url"
-              placeholder="https://cloud.example/dav/"
-              value={l.url}
-              onChange={(e) => set({ ...l, url: e.target.value })}
-            />
-          </label>
-          <div className="cols">
-            <label>
-              用户名
-              <input
-                autoComplete="off"
-                value={l.login}
-                onChange={(e) => set({ ...l, login: e.target.value })}
-              />
-            </label>
-            <label>
-              应用密码
-              <input
-                type="password"
-                autoComplete="new-password"
-                placeholder={unlocked ? "留空沿用现有" : "可撤销应用密码"}
-                value={l.password}
-                onChange={(e) => set({ ...l, password: e.target.value })}
-              />
-            </label>
-          </div>
-          {Object.entries({
-            remember: "在这台设备上加密记住密码",
-            media: "允许上传原图（需在归档位置勾选 WebDAV）",
-            config: "同步预设与全局偏好",
-            stats: "同步生图消耗统计",
-          }).map(([k, title]) => (
-            <label className="row" key={k}>
-              <input
-                type="checkbox"
-                checked={l[k]}
-                onChange={(e) => set({ ...l, [k]: e.target.checked })}
-              />
-              {title}
-            </label>
-          ))}
-          <div className="row wrap">
-            <button onClick={save}>验证并保存连接</button>
-            {unlocked && (
-              <button
-                className="tonal"
-                onClick={() => run(() => api("sync", { owner }))}
-              >
-                <RefreshCw />
-                立即同步
-              </button>
-            )}
-            {link && (
-              <button
-                className="link"
-                onClick={() =>
-                  run(async () => {
-                    await api("forget", { owner });
-                    set({ ...l, remember: false, password: "" });
-                    return "已忘记密码，待传任务已保留";
-                  })
-                }
-              >
-                忘记密码
-              </button>
-            )}
-          </div>
-          <small>
-            {syncStatus
-              ? syncStatus.message +
-                " · " +
-                new Date(syncStatus.at).toLocaleString()
-              : "验证时会自动探测条件写入保护；开启的数据每 5 分钟同步一次。"}
+        <ChevronDown className="chevron" />
+      </summary>
+      <div className="fold-body">
+        {owner === "local" ? (
+          <small className="transfer-note" style={{ marginTop: 10 }}>
+            为防止账号混用，请先在 NovelAI 登录并在「用量」核对账号后再配置。
           </small>
-        </>
-      )}
-    </section>
+        ) : (
+          <>
+            <label>
+              HTTPS 目录地址
+              <input
+                type="url"
+                placeholder="https://cloud.example/dav/"
+                value={l.url}
+                onChange={(e) => set({ ...l, url: e.target.value })}
+              />
+            </label>
+            <div className="cols">
+              <label>
+                用户名
+                <input
+                  autoComplete="off"
+                  value={l.login}
+                  onChange={(e) => set({ ...l, login: e.target.value })}
+                />
+              </label>
+              <label>
+                应用密码
+                <input
+                  type="password"
+                  autoComplete="new-password"
+                  placeholder={unlocked ? "留空沿用现有" : "可撤销应用密码"}
+                  value={l.password}
+                  onChange={(e) => set({ ...l, password: e.target.value })}
+                />
+              </label>
+            </div>
+            <div className="cols" style={{ gap: "2px 10px", marginTop: 6 }}>
+              {Object.entries({
+                remember: "本机加密记住密码",
+                media: "允许上传原图",
+                config: "同步预设与偏好",
+                stats: "同步生图统计",
+              }).map(([k, title]) => (
+                <label className="row" key={k} style={{ margin: "4px 0" }}>
+                  <input
+                    type="checkbox"
+                    checked={l[k]}
+                    onChange={(e) => set({ ...l, [k]: e.target.checked })}
+                  />
+                  {title}
+                </label>
+              ))}
+            </div>
+            <div className="row wrap">
+              <button onClick={save}>验证并保存连接</button>
+              {unlocked && (
+                <button
+                  className="tonal"
+                  onClick={() => run(() => api("sync", { owner }))}
+                >
+                  <RefreshCw />
+                  立即同步
+                </button>
+              )}
+              {link && (
+                <button
+                  className="link"
+                  onClick={() =>
+                    run(async () => {
+                      await api("forget", { owner });
+                      set({ ...l, remember: false, password: "" });
+                      return "已忘记密码，待传任务已保留";
+                    })
+                  }
+                >
+                  忘记密码
+                </button>
+              )}
+            </div>
+            <small>
+              {syncStatus
+                ? syncStatus.message +
+                  " · " +
+                  new Date(syncStatus.at).toLocaleString()
+                : "验证时自动探测条件写入保护；开启的数据每 5 分钟同步一次。"}
+            </small>
+          </>
+        )}
+      </div>
+    </details>
   );
 }
 

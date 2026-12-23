@@ -1185,17 +1185,202 @@ summary {
   margin: 7px 0;
 }
 
+/* Secondary Sub-Tabs for Settings */
+.sub-nav {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  margin: 6px 0 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+
+.sub-nav button {
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  background: transparent;
+  color: var(--muted);
+  gap: 4px;
+}
+
+.sub-nav button svg {
+  width: 13.5px;
+  height: 13.5px;
+}
+
+.sub-nav button:hover:not(:disabled) {
+  color: var(--text-sub);
+  background: rgba(255, 255, 255, 0.03);
+  border-color: transparent;
+}
+
+.sub-nav button.on,
+.sub-nav button.on:hover:not(:disabled) {
+  background: var(--primary-tonal);
+  border-color: rgba(168, 199, 250, 0.34);
+  color: var(--on-primary-tonal);
+  font-weight: 600;
+}
+
+/* Compact Directory Tiles */
+.dir-tile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  margin: 7px 0 0;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+
+.dir-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dir-info > svg {
+  color: var(--primary);
+  width: 16px;
+  height: 16px;
+}
+
+.dir-info b {
+  font-size: 12.5px;
+  display: block;
+}
+
+.dir-info small {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dir-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.dir-actions button {
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+/* Collapsible Provider Accordion (WebDAV) */
+details.fold-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-1);
+  margin: 10px 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+details.fold-card > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 14px;
+  color: var(--text);
+  list-style: none;
+}
+
+details.fold-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.fold-card > summary .chevron {
+  transition: transform 0.16s ease;
+  color: var(--muted);
+}
+
+details.fold-card[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+
+details.fold-card > .fold-body {
+  padding: 0 14px 13px;
+  border-top: 1px solid var(--line);
+}
+
+/* Compact Inline Field Row in Preset Editor */
+.key.inline-param {
+  padding: 5px 0;
+}
+
+.field.inline-grid {
+  grid-template-columns: minmax(68px, auto) minmax(0, 1fr) 36px 36px;
+  gap: 6px;
+}
+
+.field.inline-grid input:not([type="checkbox"]) {
+  margin: 0;
+  padding: 5px 8px;
+  height: 30px;
+  font-size: 12px;
+}
+
+/* Compact Zone + Notify Row & Policy List */
+.zone-notify-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.zone-notify-row > label {
+  margin: 0;
+}
+
+.notify-box {
+  height: 35px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  white-space: nowrap;
+}
+
 .policy-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: 8px 0;
+  margin: 6px 0;
+  font-size: 12.5px;
 }
 
 .policy-row select {
-  width: 54%;
+  width: 52%;
   margin: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.reserved-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed var(--line);
+  margin: 8px 0;
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
 @media (max-width: 360px) {
@@ -1219,6 +1404,12 @@ summary {
     padding: 4px;
   }
   .cols-3 {
+    grid-template-columns: 1fr;
+  }
+  .sub-nav button svg {
+    display: none;
+  }
+  .zone-notify-row {
     grid-template-columns: 1fr;
   }
 }

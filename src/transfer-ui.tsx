@@ -94,16 +94,16 @@ export function ChromeSyncCard({ state, run }: Props) {
               </>
             )}
           </div>
-          {chromeStatus && (
+          {chromeStatus ? (
             <small className={chromeStatus.halt ? "transfer-note" : ""}>
               {chromeStatus.message} ·{" "}
               {new Date(chromeStatus.at).toLocaleString()}
             </small>
+          ) : (
+            <small>
+              保存预设后自动增量同步（需两端相同扩展 ID 并开启浏览器扩展同步）。
+            </small>
           )}
-          <small>
-            保存预设时自动增量同步（需两端使用相同扩展 ID
-            并开启浏览器扩展同步）。原图与海量统计请配合下方 Google Drive。
-          </small>
         </>
       )}
     </section>

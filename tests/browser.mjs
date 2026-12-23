@@ -490,6 +490,7 @@ try {
     });
     assert.equal(photos, 0);
     await press("设置");
+    await press("备份");
     const [download] = await Promise.all([
       panel.waitForEvent("download"),
       press("导出全部"),
@@ -544,6 +545,7 @@ try {
         clean.evaluate(
           async () => (await chrome.runtime.sendMessage({ op: "state" })).data,
         );
+      await clean.getByRole("button", { name: "备份", exact: true }).click();
       await clean.getByText("导出全部", { exact: true }).waitFor();
       assert.equal((await checkDest()).items.length, 0);
       await preview(clean, "{}");
@@ -568,6 +570,7 @@ try {
         .filter({ hasText: "新增 1 套" })
         .waitFor();
       await clean.reload();
+      await clean.getByRole("button", { name: "备份", exact: true }).click();
       await clean.getByText("导出全部", { exact: true }).waitFor();
       const restored = await checkDest();
       assert.deepEqual(restored.items, archive.items);
@@ -828,6 +831,10 @@ try {
       },
     });
     await press("设置");
+    await snap(panel, "settings-archive");
+    await press("策略");
+    await snap(panel, "settings-policy");
+    await press("同步");
     await press("开启 Chrome 同步");
     await panel
       .getByRole("status")

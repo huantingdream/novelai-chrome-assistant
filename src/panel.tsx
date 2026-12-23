@@ -252,10 +252,41 @@ function Editor({
             {group.items.map((k) => {
               const included = p.saved.includes(k),
                 checked = p.apply.includes(k);
+              const isMultiline =
+                k === "prompt" ||
+                k === "negative" ||
+                k === "style" ||
+                k === "quality";
+              const canEdit =
+                (included || positive.some((part) => part === k && !f[part])) &&
+                k !== "roles" &&
+                k !== "roleUC" &&
+                k !== "positions";
+              const inlineInput =
+                canEdit &&
+                k !== "prompt" &&
+                k !== "negative" &&
+                k !== "style" &&
+                k !== "quality";
               return (
-                <div key={k} className="key">
-                  <div className="field">
+                <div
+                  key={k}
+                  className={"key" + (inlineInput ? " inline-param" : "")}
+                >
+                  <div
+                    className={"field" + (inlineInput ? " inline-grid" : "")}
+                  >
                     <span>{labels[k]}</span>
+                    {inlineInput && (
+                      <input
+                        aria-label={labels[k]}
+                        placeholder={
+                          k === "seed" ? "留空每次随机" : "与网页显示值一致"
+                        }
+                        value={f[k]}
+                        onChange={(e) => patch({ [k]: e.target.value })}
+                      />
+                    )}
                     <input
                       type="checkbox"
                       aria-label={"保存" + labels[k]}
@@ -287,35 +318,21 @@ function Editor({
                       }
                     />
                   </div>
-                  {(included ||
-                    positive.some((part) => part === k && !f[part])) &&
-                    k !== "roles" &&
-                    k !== "roleUC" &&
-                    k !== "positions" &&
-                    (["prompt", "negative", "style", "quality"].includes(k) ? (
-                      <textarea
-                        aria-label={labels[k]}
-                        rows={k === "prompt" ? 3 : 2}
-                        placeholder={
-                          k === "style"
-                            ? "如 watercolor, anime style"
-                            : k === "quality"
-                              ? "如 best quality, very aesthetic"
-                              : undefined
-                        }
-                        value={f[k]}
-                        onChange={(e) => patch({ [k]: e.target.value })}
-                      />
-                    ) : (
-                      <input
-                        aria-label={labels[k]}
-                        placeholder={
-                          k === "seed" ? "留空每次随机" : "与网页显示值一致"
-                        }
-                        value={f[k]}
-                        onChange={(e) => patch({ [k]: e.target.value })}
-                      />
-                    ))}
+                  {canEdit && isMultiline && (
+                    <textarea
+                      aria-label={labels[k]}
+                      rows={k === "prompt" ? 3 : 2}
+                      placeholder={
+                        k === "style"
+                          ? "如 watercolor, anime style"
+                          : k === "quality"
+                            ? "如 best quality, very aesthetic"
+                            : undefined
+                      }
+                      value={f[k]}
+                      onChange={(e) => patch({ [k]: e.target.value })}
+                    />
+                  )}
                 </div>
               );
             })}

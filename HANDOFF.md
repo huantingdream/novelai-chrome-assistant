@@ -1,6 +1,6 @@
 # NovelAI 绘图助手 · 开发交接
 
-**交接版本 1.4.0**。1.4.0 重构为 Google Material 3 现代暗色工作台界面，改为标签页级专属侧边栏（仅当前点击开启的 NovelAI 标签页显示、切走自动收起、非生图页点击自动跳转），新增基于 `chrome.storage.sync` 的免 API Chrome 账号云同步及免重编自定义 Google OAuth 客户端登录。后续开发以当前 Git 记录为准。
+**交接版本 1.4.1**。1.4.x 重构为 Google Material 3 现代暗色工作台界面（含四栏单屏免滚动设置页与内联紧凑参数编辑页），改为标签页级专属侧边栏（仅当前点击开启的 NovelAI 标签页显示、切走自动收起、非生图页点击自动跳转），新增基于 `chrome.storage.sync` 的免 API Chrome 账号云同步及免重编自定义 Google OAuth 客户端登录。后续开发以当前 Git 记录为准。
 
 ## 一分钟接手
 

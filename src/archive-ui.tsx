@@ -13,6 +13,8 @@ import {
   Copy,
   KeyRound,
   Users,
+  SlidersHorizontal,
+  Archive,
 } from "lucide-react";
 import { RouteEditor, type Run } from "./panel.tsx";
 import { api, type State } from "./client.ts";
@@ -224,9 +226,7 @@ function DriveCard({ state, run }: Props) {
           onChange={(e) => setClientIdInput(e.target.value)}
         />
       </label>
-      <small>
-        OAuth 回调地址（创建 Web 应用客户端时填入已获授权的重定向 URI）：
-      </small>
+      <small>OAuth 回调地址（Web 应用客户端的重定向 URI）：</small>
       <div className="code-row">
         <code>{cfg.redirectUri}</code>
         <button
@@ -282,7 +282,11 @@ function DriveCard({ state, run }: Props) {
         </span>
         <div className="grow">
           <h3>Google Drive 直传与云盘</h3>
-          <small>仅请求本应用创建的专属文件权限（drive.file）</small>
+          <small>
+            {drive?.enabled
+              ? `${drive.display} · 已授权专属归档目录`
+              : "原图自动上传与全量预设/统计同步（drive.file）"}
+          </small>
         </div>
         <span className={"tag-pill " + (drive?.enabled ? "mint" : "")}>
           {drive?.enabled ? "已连接" : "未连接"}
@@ -291,32 +295,20 @@ function DriveCard({ state, run }: Props) {
 
       {owner === "local" ? (
         <small className="transfer-note" style={{ marginTop: 8 }}>
-          请先在「用量」中核对 NovelAI 账号（无需刷新网页），即可登录 Google
+          请先在「用量」核对 NovelAI 账号（无需刷新网页），即可登录 Google
           Drive。
         </small>
       ) : !readyToConnect ? (
         <>
           <small style={{ marginTop: 8 }}>
-            当前构建未内置客户端 ID。若仅需同步预设，可直接使用上方的「Chrome
-            账号云同步」；如需原图直传 Drive，在下方填入 Web 客户端 ID
-            即可直接登录：
+            未内置客户端 ID；填入 Web 客户端 ID
+            即可直接登录（仅同步预设可直接用上方 Chrome 云同步）：
           </small>
           {CustomClientForm}
         </>
       ) : (
         <>
-          {drive?.enabled && (
-            <div className="row" style={{ marginTop: 10 }}>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href={"https://drive.google.com/drive/folders/" + drive.folder}
-              >
-                {drive.display} · 打开归档目录 <ExternalLink />
-              </a>
-            </div>
-          )}
-          <div className="row wrap" style={{ marginTop: 10 }}>
+          <div className="row wrap" style={{ marginTop: 9 }}>
             <button
               className={drive?.enabled ? "" : "primary"}
               onClick={() => ensureGoogleHostAndConnect(false)}
@@ -331,20 +323,28 @@ function DriveCard({ state, run }: Props) {
               切换账号
             </button>
             {drive?.enabled && (
-              <button
-                className="link"
-                onClick={() =>
-                  run(() => api("drive", { owner, disconnect: true }))
-                }
-              >
-                断开连接
-              </button>
+              <>
+                <a
+                  className="ext-pill"
+                  target="_blank"
+                  rel="noreferrer"
+                  href={
+                    "https://drive.google.com/drive/folders/" + drive.folder
+                  }
+                >
+                  归档目录 <ExternalLink />
+                </a>
+                <button
+                  className="link"
+                  onClick={() =>
+                    run(() => api("drive", { owner, disconnect: true }))
+                  }
+                >
+                  断开连接
+                </button>
+              </>
             )}
           </div>
-          <small>
-            连接后在「全局归档规则」勾选 Google Drive
-            并保存偏好即可自动直传原图。
-          </small>
           {drive?.enabled && (
             <DriveSyncControls key={drive.id} state={state} run={run} />
           )}
@@ -361,13 +361,14 @@ function DriveCard({ state, run }: Props) {
   );
 }
 
-type SettingsCat = "all" | "google" | "archive" | "policy" | "backup";
+type SettingsTab = "archive" | "cloud" | "policy" | "backup";
 
 export function LocalSettings({ state, run }: Props) {
   const [s, set] = useState(state.settings);
-  const [cat, setCat] = useState<SettingsCat>("all");
+  const [sub, setSub] = useState<SettingsTab>("archive");
   const { owner } = state;
-  const show = (c: SettingsCat) => cat === "all" || cat === c;
+  const dirty = JSON.stringify(s) !== JSON.stringify(state.settings);
+  const showSaveBar = sub === "archive" || sub === "policy" || dirty;
   const choices = {
     draft: "已有草稿",
     model: "模型冲突",
@@ -399,27 +400,74 @@ export function LocalSettings({ state, run }: Props) {
         </button>
       </div>
 
-      <div className="filter-bar">
+      <div className="sub-nav" role="tablist" aria-label="设置分类">
         {(
           [
-            ["all", "全部"],
-            ["google", "云端同步"],
-            ["archive", "归档目录"],
-            ["policy", "提醒策略"],
-            ["backup", "备份迁移"],
+            ["archive", "归档", HardDrive],
+            ["cloud", "同步", Cloud],
+            ["policy", "策略", SlidersHorizontal],
+            ["backup", "备份", Archive],
           ] as const
-        ).map(([k, label]) => (
+        ).map(([k, label, Icon]) => (
           <button
             key={k}
-            className={"pill-tab" + (cat === k ? " on" : "")}
-            onClick={() => setCat(k)}
+            aria-label={label}
+            aria-pressed={sub === k}
+            className={sub === k ? "on" : ""}
+            onClick={() => setSub(k)}
           >
+            <Icon />
             {label}
           </button>
         ))}
       </div>
 
-      {show("google") && (
+      {sub === "archive" && (
+        <>
+          <RouteEditor
+            a={s.archive}
+            update={(archive) => set({ ...s, archive })}
+          />
+          <section>
+            <div className="section-head">
+              <h3>设备文件夹授权</h3>
+              <small>侧栏受限时点右上角独立设置页</small>
+            </div>
+            {(["local", "folder"] as const).map((t) => (
+              <div className="dir-tile" key={t}>
+                <div className="dir-info">
+                  <HardDrive />
+                  <div className="grow">
+                    <b>{targets[t]}</b>
+                    <small>
+                      {state.dirs[t]
+                        ? state.dirs[t] +
+                          (state.granted?.[t] ? " · 可写入" : " · 需授权")
+                        : "未选择文件夹"}
+                    </small>
+                  </div>
+                </div>
+                <div className="dir-actions">
+                  {state.dirs[t] && !state.granted?.[t] && (
+                    <button
+                      className="tonal"
+                      onClick={() => run(() => chooseDir(owner, t, true))}
+                    >
+                      重新授权
+                    </button>
+                  )}
+                  <button onClick={() => run(() => chooseDir(owner, t, false))}>
+                    <FolderOpen />
+                    {state.dirs[t] ? "更换" : "选择"}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        </>
+      )}
+
+      {sub === "cloud" && (
         <>
           <ChromeSyncCard state={state} run={run} />
           <DriveCard state={state} run={run} />
@@ -427,60 +475,7 @@ export function LocalSettings({ state, run }: Props) {
         </>
       )}
 
-      {show("archive") && (
-        <>
-          <section>
-            <div className="section-head">
-              <h3>设备文件夹</h3>
-              <small>带参数 PNG 原图</small>
-            </div>
-            <small>
-              若侧边栏内无法弹出系统目录选择器，请点右上角「独立设置页」授权。
-            </small>
-            {(["local", "folder"] as const).map((t) => (
-              <article key={t}>
-                <div className="row">
-                  <HardDrive />
-                  <b>{targets[t]}</b>
-                  <span className="spacer" />
-                  <button onClick={() => run(() => chooseDir(owner, t, false))}>
-                    <FolderOpen />
-                    选择
-                  </button>
-                </div>
-                <div className="row" style={{ marginTop: 4 }}>
-                  <small>
-                    {state.dirs[t]
-                      ? state.dirs[t] +
-                        (state.granted?.[t] ? " · 可写入" : " · 需授权")
-                      : "未授权"}
-                  </small>
-                  <span className="spacer" />
-                  {state.dirs[t] && (
-                    <button
-                      className="link"
-                      onClick={() => run(() => chooseDir(owner, t, true))}
-                    >
-                      重新授权
-                    </button>
-                  )}
-                </div>
-              </article>
-            ))}
-          </section>
-          <div className="row" style={{ margin: "12px 0 4px" }}>
-            <h3>全局归档规则</h3>
-          </div>
-          <RouteEditor
-            a={s.archive}
-            update={(archive) => set({ ...s, archive })}
-          />
-        </>
-      )}
-
-      {show("backup") && <Transfer state={state} run={run} />}
-
-      {show("policy") && (
+      {sub === "policy" && (
         <>
           <section>
             <div className="section-head">
@@ -490,7 +485,7 @@ export function LocalSettings({ state, run }: Props) {
             <div className="cols-3">
               {(["anlas", "usage", "days"] as const).map((k, i) => (
                 <label key={k}>
-                  {["余额阈值 (Anlas)", "V5 阈值 (%)", "到期提醒 (天)"][i]}
+                  {["余额 (Anlas)", "V5 阈值 (%)", "到期提醒 (天)"][i]}
                   <input
                     type="number"
                     min="0"
@@ -500,38 +495,40 @@ export function LocalSettings({ state, run }: Props) {
                 </label>
               ))}
             </div>
-            <label>
-              统计时区
-              <select
-                value={s.zone}
-                onChange={(e) => set({ ...s, zone: e.target.value })}
-              >
-                {[
-                  ...new Set([
-                    s.zone,
-                    "UTC",
-                    ...Intl.supportedValuesOf("timeZone"),
-                  ]),
-                ].map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
-            </label>
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={s.notify}
-                onChange={async (e) => {
-                  const notify =
-                    e.target.checked &&
-                    (await chrome.permissions.request({
-                      permissions: ["notifications"],
-                    }));
-                  set({ ...s, notify });
-                }}
-              />
-              启用浏览器系统通知
-            </label>
+            <div className="zone-notify-row">
+              <label>
+                统计时区
+                <select
+                  value={s.zone}
+                  onChange={(e) => set({ ...s, zone: e.target.value })}
+                >
+                  {[
+                    ...new Set([
+                      s.zone,
+                      "UTC",
+                      ...Intl.supportedValuesOf("timeZone"),
+                    ]),
+                  ].map((t) => (
+                    <option key={t}>{t}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="row notify-box">
+                <input
+                  type="checkbox"
+                  checked={s.notify}
+                  onChange={async (e) => {
+                    const notify =
+                      e.target.checked &&
+                      (await chrome.permissions.request({
+                        permissions: ["notifications"],
+                      }));
+                    set({ ...s, notify });
+                  }}
+                />
+                系统通知
+              </label>
+            </div>
           </section>
           <section>
             <h3>冲突与异常处理</h3>
@@ -559,32 +556,43 @@ export function LocalSettings({ state, run }: Props) {
           {features
             .filter((f) => !f.enabled)
             .map((f) => (
-              <section key={f.id}>
-                <div className="row">
-                  <b>{f.title}</b>
-                  <span className="spacer" />
-                  <span className="tag-pill">预留模块</span>
-                </div>
-                <small style={{ marginTop: 4 }}>
-                  尚未启用，不采集任何故事正文。
-                </small>
-              </section>
+              <div className="reserved-foot" key={f.id}>
+                <span>{f.title}</span>
+                <span>预留模块 · 未启用</span>
+              </div>
             ))}
         </>
       )}
 
-      <button
-        className="wide primary sticky"
-        onClick={() =>
-          run(async () => {
-            await api("settings", { owner, settings: s });
-            return "设置已保存";
-          })
-        }
-      >
-        <Check />
-        保存偏好设置
-      </button>
+      {sub === "backup" && <Transfer state={state} run={run} />}
+
+      {showSaveBar && (
+        <button
+          aria-label="保存偏好设置"
+          className={"wide primary" + (dirty ? " sticky" : "")}
+          onClick={() =>
+            run(async () => {
+              await api("settings", { owner, settings: s });
+              return "设置已保存";
+            })
+          }
+        >
+          <Check />
+          保存偏好设置
+          {dirty && (
+            <span
+              aria-hidden="true"
+              style={{
+                fontSize: 11,
+                opacity: 0.82,
+                fontWeight: 500,
+              }}
+            >
+              · 未保存
+            </span>
+          )}
+        </button>
+      )}
     </>
   );
 }
