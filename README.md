@@ -36,6 +36,10 @@
 
 只处理在生图页面识别到的最终响应，包括直接图片、ZIP、部分 JSON、带 final 事件的 SSE 和四字节长度前缀的 MessagePack 流。收到 PNG 时逐字节保留。收到带 NovelAI EXIF 参数的无损 WebP 时，直接读取原始像素和透明通道，按站点下载格式写入 PNG，包括 `Title`、`Description`、`Software`、`Source`、`Generation time` 和 `Comment`。PNG 压缩字节可能与站点下载不同。单张转换上限为 2400 万像素，无法还原参数的 WebP 或不支持的格式会提示使用站点原生下载。单次响应上限 128 MiB，解压后的 ZIP 图片合计上限 96 MiB，单批最多 32 张。站点若改用未识别的传输方式，可能漏记图片和统计。初次使用、长时间生成或看到异常提示时请保留原生下载。
 
+### 从 PNG 导回参数
+
+在生图页的「Image2Image」区域选择保存的 PNG。网页显示「This image has metadata!」后，按需勾选 Prompt、Undesired Content、Characters、Settings 和 Seed，点击「Import Metadata」。要还原固定种子和生成设置，请确认后两项也已勾选。导入会改变当前页面的设置，建议在独立标签页操作。不要使用聊天软件压缩过的图片或截图。
+
 ## 直传 Google Drive
 
 在设置中点击「连接 Google Drive」并确认 Google 授权。检查显示的 Google 账号和云端文件夹，然后在全局归档或单套预设里勾选「Google Drive」并保存。已授权的图片由扩展直接上传。测试模式只允许 Google Cloud 中登记的测试账号登录。
