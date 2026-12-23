@@ -99,7 +99,7 @@ export function Usage({ state }: { state: State }) {
       <small>
         按 {state.settings.zone}{" "}
         统计插件记录的成功批次。费用取生成时的页面报价，实际扣费以 NovelAI
-        为准。跨设备合并需要开启 WebDAV 统计同步。
+        为准。跨设备合并请在 Google Drive 或 WebDAV 开启统计同步。
       </small>
     </>
   );

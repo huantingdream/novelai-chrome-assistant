@@ -1,3 +1,4 @@
+import { Transfer, DriveSyncControls } from "./transfer-ui.tsx";
 import { features } from "./features.ts";
 import { DavUI, Conflicts } from "./dav-ui.tsx";
 import { useState } from "react";
@@ -175,6 +176,7 @@ export function LocalSettings({ state, run }: Props) {
           独立设置页
         </button>
       </div>
+      <Transfer state={state} run={run} />
       <section>
         <h3>设备目录</h3>
         <p>各位置保存 PNG 原图，保留站点提供的提示词、角色配置和种子。</p>
@@ -263,6 +265,9 @@ export function LocalSettings({ state, run }: Props) {
               Drive」并保存偏好，或单独编辑预设的归档位置。断开后可在 Google
               账号中撤销授权。
             </small>
+            {state.drive?.enabled && (
+              <DriveSyncControls key={state.drive.id} state={state} run={run} />
+            )}
           </>
         )}
       </section>

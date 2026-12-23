@@ -1,3 +1,5 @@
+import { exportAll, importAll } from "./import-store.ts";
+import { driveSyncState, setDriveSync, syncDrive } from "./drive-sync.ts";
 import { connectDrive, driveLink } from "./drive-auth.ts";
 import { attach, verify, screen, changed } from "./attach.ts";
 import { reading } from "./usage.ts";
@@ -9,7 +11,7 @@ import { all, put, get } from "./db.ts";
 import { sync, resolveConflict } from "./sync.ts";
 chrome.alarms.create("dataSync", { periodInMinutes: 5 });
 chrome.alarms.onAlarm.addListener((a) => {
-  if (a.name === "dataSync") void sync();
+  if (a.name === "dataSync") void sync().finally(() => syncDrive());
 });
 import { monitor, stats } from "./monitor.ts";
 import { queueState, drain, begin, collect, retry } from "./queue.ts";
@@ -29,6 +31,10 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   if (s.url?.startsWith(chrome.runtime.getURL(""))) {
     if (m.owner && m.owner !== owner) throw Error("当前账号已变更，请重新打开");
     if (m.op === "attach") return attach();
+    if (m.op === "exportAll") return exportAll(owner);
+    if (m.op === "importAll") return importAll(owner, m.raw, m.options);
+    if (m.op === "setDriveSync") return setDriveSync(owner, m.config, m.stats);
+    if (m.op === "syncDrive") return syncDrive(true, owner);
     if (m.op === "drive") {
       const value = await connectDrive(owner, !!m.disconnect);
       if (!m.disconnect) void drain(true);
@@ -41,6 +47,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       return {
         ...u,
         drive: await driveLink(owner),
+        ...(await driveSyncState(owner)),
         meter: (await screen(owner)) ?? u.meter,
         stats: await stats(u),
         ...(await linkState(owner)),
@@ -58,7 +65,10 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     if (m.op === "sync") return sync(true);
     if (m.op === "resolve") {
       await resolveConflict(owner, m.rev, m.choice);
-      return sync(true);
+      const message = (await get("system", owner + "/dav"))
+        ? await sync(true)
+        : "";
+      return (await syncDrive(true, owner)) || message || "已处理版本冲突";
     }
     if (
       m.op === "renew" &&
@@ -115,7 +125,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         });
       if (data?.owner && owner !== data.owner) {
         void drain(true);
-        void sync();
+        void sync().finally(() => syncDrive(false, data.owner));
       }
       changed();
       return data;

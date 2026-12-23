@@ -6,7 +6,7 @@ const api = "/drive/v3/";
 const folder = "application/vnd.google-apps.folder";
 const resultFields = "id,trashed,name,size,parents,sha256Checksum";
 const encoded = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-const validId = (s: string) => {
+export const validId = (s: string) => {
   if (typeof s !== "string" || !/^[\w-]{1,190}$/.test(s))
     throw new Pause("Drive 返回了无效标识");
   return s;
@@ -137,9 +137,40 @@ export class DriveClient {
         (x) => x.toString(16).padStart(2, "0"),
       ).join("");
       if (hash !== item.sha256Checksum)
-        throw new Pause("Drive 原图校验失败，已保留本机副本");
+        throw new Pause("Drive 文件校验失败，已保留本机副本");
     }
     return true;
+  }
+  async updateJSON(target: Reservation, blob: Blob, etag?: string) {
+    const id = validId(target.id);
+    const start = await this.request(
+      "/upload/drive/v3/files/" + id + "?uploadType=resumable&fields=id",
+      "PATCH",
+      "{}",
+      {
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": "application/json",
+        "X-Upload-Content-Length": String(blob.size),
+        ...(etag ? { "If-Match": etag } : {}),
+      },
+      [412],
+    );
+    if (start.status === 412)
+      throw new Temporary("云端版本刚刚变化，请重新同步");
+    const url = start.headers.get("Location");
+    if (
+      !url ||
+      !(
+        url.startsWith(endpoint + "/upload/drive/v3/files/" + id + "?") ||
+        url.startsWith(endpoint + "/upload/drive/v3/files?")
+      )
+    )
+      throw new Pause("Drive 同步地址异常");
+    await this.request(url, "PUT", blob, {
+      "Content-Type": "application/json",
+    });
+    if (!(await this.verify(target, blob)))
+      throw new Temporary("等待 Drive 确认同步结果");
   }
   async upload(
     root: string,

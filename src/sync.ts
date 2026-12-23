@@ -20,7 +20,11 @@ export async function resolveConflict(
   await edit(owner, (u) => resolveVersion(u, other, choice));
   await del("conflicts", key);
 }
-async function receive(owner: string, remote: Pack, link: Link) {
+export async function receive(
+  owner: string,
+  remote: Pack,
+  link: Pick<Link, "stats" | "config">,
+) {
   if (owner !== remote.owner || owner !== (await active()))
     throw new Pause("账号不匹配，已暂停同步");
   if (link.stats && remote.events?.length) {
@@ -36,6 +40,8 @@ async function receive(owner: string, remote: Pack, link: Link) {
     let conflict: Version[] = [];
     await edit(owner, (u) => {
       conflict = merge(u, remote);
+      if (!u.items.some((x) => x.id === u.selected && !x.deleted))
+        u.selected = "";
     });
     for (const v of conflict) await put("conflicts", owner + "/" + v.rev, v);
   }

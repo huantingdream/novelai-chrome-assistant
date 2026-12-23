@@ -523,3 +523,50 @@ summary {
   padding: 6px;
   font-size: 12px;
 }
+
+.transfer {
+  background: linear-gradient(130deg, #252743, #1a2231);
+  border-color: #494973;
+}
+.transfer > .row:first-child svg,
+.drive-sync > .row:first-child svg {
+  color: #c3b6ff;
+}
+.transfer input[hidden] {
+  display: none;
+}
+.transfer-buttons {
+  margin-bottom: 12px;
+}
+.transfer-buttons button {
+  flex: 1;
+  min-width: 0;
+}
+.restore-plan small,
+.drive-sync small {
+  margin-top: 5px;
+}
+.restore-plan summary {
+  font-size: 13px;
+}
+.restore-names {
+  overflow: auto;
+  max-height: 140px;
+  padding: 4px 6px;
+}
+.transfer-note {
+  color: #ffce93;
+  margin-top: 8px;
+}
+.drive-sync label,
+.restore-plan label {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.drive-sync label.row,
+.restore-plan label.row {
+  margin: 8px 0;
+}
+.drive-sync {
+  margin-bottom: 0;
+}

@@ -39,8 +39,8 @@ const snap = async (p, name) => {
   if (process.env.CHECK_DIR)
     await p.screenshot({ path: resolve(process.env.CHECK_DIR, name + ".png") });
 };
-const launch = () =>
-  chromium.launchPersistentContext(profile, {
+const launch = (dir = profile) =>
+  chromium.launchPersistentContext(dir, {
     headless: true,
     channel: "chromium",
     executablePath: process.env.CHROME_BIN || undefined,
@@ -62,6 +62,8 @@ try {
   ctx = await launch();
   const sw =
     ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
+  if (process.env.EXPECT_EXT_ID)
+    assert.equal(new URL(sw.url()).host, process.env.EXPECT_EXT_ID);
   const ext = "chrome-extension://" + new URL(sw.url()).host + "/index.html";
   const page = ctx.pages()[0] || (await ctx.newPage());
   const panel = await ctx.newPage();
@@ -487,6 +489,102 @@ try {
       return new Promise((resolve) => (q.onsuccess = () => resolve(q.result)));
     });
     assert.equal(photos, 0);
+    await press("设置");
+    const [download] = await Promise.all([
+      panel.waitForEvent("download"),
+      press("导出全部"),
+    ]);
+    const raw = await readFile(await download.path(), "utf8");
+    const archive = JSON.parse(raw);
+    assert.deepEqual(archive.items, (await state()).items);
+    assert.deepEqual(archive.settings.archive.dest, ["local", "folder"]);
+    assert.deepEqual(
+      archive.events.map((e) => e.count),
+      [4],
+    );
+    assert.deepEqual(
+      Object.keys(archive).sort(),
+      [
+        "kind",
+        "version",
+        "createdAt",
+        "owner",
+        "items",
+        "events",
+        "settings",
+        "selected",
+      ].sort(),
+    );
+    const preview = async (p, text = raw) => {
+      await p
+        .getByLabel("选择备份文件")
+        .setInputFiles({
+          name: "backup.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(text),
+        });
+    };
+    await preview(panel);
+    await panel.getByText("导入预览", { exact: true }).waitFor();
+    await snap(panel, "transfer");
+    await press("取消导入");
+    await preview(panel);
+    await press("确认导入");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "跳过 1 套，合入 0 批" })
+      .waitFor();
+    assert.equal((await state()).stats.day.images, 4);
+    assert.equal((await state()).items.length, 1);
+    const dest = await launch(resolve(profile, "second-profile"));
+    try {
+      const clean = await dest.newPage();
+      clean.setDefaultTimeout(10000);
+      await clean.setViewportSize({ width: 350, height: 800 });
+      await clean.goto(ext + "#settings");
+      const checkDest = () =>
+        clean.evaluate(
+          async () => (await chrome.runtime.sendMessage({ op: "state" })).data,
+        );
+      await clean.getByText("导出全部", { exact: true }).waitFor();
+      assert.equal((await checkDest()).items.length, 0);
+      await preview(clean, "{}");
+      await clean
+        .getByRole("status")
+        .filter({ hasText: "无法读取备份" })
+        .waitFor();
+      await preview(
+        clean,
+        JSON.stringify({ ...archive, owner: "f".repeat(32) }),
+      );
+      await clean.getByText("来源与当前账号不同", { exact: false }).waitFor();
+      assert.equal(
+        await clean.getByRole("button", { name: "确认导入" }).isDisabled(),
+        true,
+      );
+      await clean.getByRole("button", { name: "取消导入" }).click();
+      await preview(clean);
+      await clean.getByRole("button", { name: "确认导入" }).click();
+      await clean
+        .getByRole("status")
+        .filter({ hasText: "新增 1 套" })
+        .waitFor();
+      await clean.reload();
+      await clean.getByText("导出全部", { exact: true }).waitFor();
+      const restored = await checkDest();
+      assert.deepEqual(restored.items, archive.items);
+      assert.deepEqual(restored.settings, archive.settings);
+      assert.equal(restored.selected, "");
+      assert.equal(restored.jobs.length, 0);
+      assert.equal(restored.stats.day.images, 4);
+      assert.ok(!restored.dirs.local && !restored.drive && !restored.link);
+      console.log(
+        "backup download, preview, cancel, invalid file, account mismatch, dedup and restore into clean profile OK",
+      );
+    } finally {
+      await dest.close();
+    }
+    await panel.bringToFront();
     // Optional local regression pair. The intercepted response stays in this
     // isolated browser, and the PNG is compared in memory then discarded.
     if (process.env.SAMPLE_WEBP && process.env.SAMPLE_PNG) {

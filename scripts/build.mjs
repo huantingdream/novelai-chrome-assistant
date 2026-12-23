@@ -74,7 +74,20 @@ for (const s of [16, 32, 48, 128]) {
   );
 }
 
+const portable =
+  process.env.NAI_PORTABLE === "1"
+    ? JSON.parse(await readFile("google-portable.local", "utf8"))
+    : undefined;
+if (
+  portable &&
+  (!portable.client_id ||
+    !/^([A-Za-z0-9+/]{4}){20,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      portable.key,
+    ))
+)
+  throw Error("Invalid portable Chrome configuration");
 const client =
+  portable?.client_id ||
   process.env.NAI_GOOGLE_CLIENT_ID ||
   (await readFile("google-client.local", "utf8").catch(() => "")).trim();
 if (client) {
@@ -82,6 +95,7 @@ if (client) {
     throw Error("Invalid Google Chrome extension client ID");
   const path = outDir + "/manifest.json";
   const m = JSON.parse(await readFile(path, "utf8"));
+  if (portable) m.key = portable.key;
   m.oauth2 = {
     client_id: client,
     scopes: ["https://www.googleapis.com/auth/drive.file"],
