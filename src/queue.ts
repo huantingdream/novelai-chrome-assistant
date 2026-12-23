@@ -46,11 +46,18 @@ export type Directory = FileSystemDirectoryHandle & {
 type Folder = { handle: Directory; id: string };
 export async function dests(owner: string) {
   const out: Record<string, string> = {};
+  const granted: Record<string, boolean> = {};
   for (const target of ["local", "folder"]) {
     const f = await get<Folder>("system", owner + "/" + target);
-    if (f) out[target] = f.handle.name;
+    if (f) {
+      out[target] = f.handle.name;
+      granted[target] =
+        (await f.handle
+          .queryPermission({ mode: "readwrite" })
+          .catch(() => "denied")) === "granted";
+    }
   }
-  return out;
+  return { dirs: out, granted };
 }
 const unfinished = new Map<
   string,
@@ -113,7 +120,7 @@ export async function collect(owner: string, tab: number, m: any) {
     const b = bytes64(chunks.join(""));
     chunks.length = 0;
     const ext = format(b);
-    if (!ext || batch.count >= 32) throw Error("原图格式异常");
+    if (ext !== "png" || batch.count >= 32) throw Error("原图格式异常");
     const index = batch.count++;
     batch.completed ??= Date.now();
     const image = owner + "/" + batch.id + "-" + index;
@@ -134,7 +141,7 @@ export async function collect(owner: string, tab: number, m: any) {
     if (batch.rule.dest.length)
       await tx.objectStore("photos").put(
         new Blob([b.buffer as ArrayBuffer], {
-          type: "image/" + (ext === "jpg" ? "jpeg" : ext),
+          type: "image/png",
         }),
         image,
       );
@@ -184,7 +191,7 @@ export async function collect(owner: string, tab: number, m: any) {
 export async function queueState(owner: string) {
   const list = (await all<Job>("jobs", owner)).sort((a, b) => b.time - a.time);
   return {
-    dirs: await dests(owner),
+    ...(await dests(owner)),
     jobs: list
       .filter((j) => j.state !== "done")
       .concat(list.filter((j) => j.state === "done").slice(0, 25)),
@@ -300,7 +307,10 @@ async function processJob(j: Job) {
     await put("jobs", j.id, j);
   }
 }
-export async function drain(resume = false) {
+export async function drain(
+  resume = false,
+  renewed?: { owner: string; target: "local" | "folder"; binding: string },
+) {
   return navigator.locks.request("archive", async () => {
     const owner = await active();
     const storage = await db;
@@ -320,6 +330,17 @@ export async function drain(resume = false) {
         Number(remote(a.target)) - Number(remote(b.target)) || a.time - b.time,
     );
     for (const j of list) {
+      if (
+        renewed &&
+        owner === renewed.owner &&
+        j.target === renewed.target &&
+        j.binding === renewed.binding &&
+        j.state === "paused" &&
+        j.reason === "请到设置中授权目录"
+      ) {
+        j.state = "waiting";
+        j.after = 0;
+      }
       if (
         resume &&
         remote(j.target) &&

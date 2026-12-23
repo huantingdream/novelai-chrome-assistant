@@ -52,6 +52,7 @@ export function RouteEditor({
         {(Object.keys(targets) as Target[]).map((k) => (
           <button
             key={k}
+            aria-pressed={a.dest.includes(k)}
             className={a.dest.includes(k) ? "chip on" : "chip"}
             onClick={() =>
               update({

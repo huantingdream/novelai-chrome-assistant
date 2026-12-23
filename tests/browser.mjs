@@ -1,4 +1,4 @@
-import { crc32, deflateSync } from "node:zlib";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { createHash } from "node:crypto";
 // Valid PNG with a synthetic tEXt block large enough for two extension messages.
 function sample() {
@@ -30,7 +30,7 @@ import { loopback, verifyDav } from "./loopback.mjs";
 import { chromium } from "playwright";
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 let root = resolve(process.env.EXT_DIR || "dist");
 const profile = await mkdtemp(tmpdir() + "/nai-studio-");
@@ -409,6 +409,91 @@ try {
       return new Promise((resolve) => (q.onsuccess = () => resolve(q.result)));
     });
     assert.equal(photos, 0);
+    // Optional local regression pair. The intercepted response stays in this
+    // isolated browser, and the PNG is compared in memory then discarded.
+    if (process.env.SAMPLE_WEBP && process.env.SAMPLE_PNG) {
+      const response = await readFile(process.env.SAMPLE_WEBP);
+      const native = await readFile(process.env.SAMPLE_PNG);
+      await page.route(
+        path,
+        (r) =>
+          r.fulfill({
+            headers: { "access-control-allow-origin": "*" },
+            contentType: "image/webp",
+            body: response,
+          }),
+        { times: 1 },
+      );
+      await page.evaluate(
+        (url) =>
+          fetch(url)
+            .then((r) => r.arrayBuffer())
+            .then((b) => b.byteLength),
+        path,
+      );
+      const completed = await pollState(
+        (d) => d.jobs.filter((j) => j.state === "done").length === 10,
+      );
+      const pair = completed.jobs.filter(
+        (j) => !savedBatch.jobs.some((old) => old.id === j.id),
+      );
+      assert.equal(pair.length, 2);
+      function uncompressed(png) {
+        const header = png.subarray(0, 8);
+        assert.equal(header.toString("hex"), "89504e470d0a1a0a");
+        let fields = [],
+          idat = [],
+          seed;
+        for (let i = 8; i + 12 <= png.length;) {
+          const n = png.readUInt32BE(i);
+          const type = png.toString("ascii", i + 4, i + 8);
+          const body = png.subarray(i + 8, i + 8 + n);
+          assert.equal(
+            crc32(png.subarray(i + 4, i + 8 + n)),
+            png.readUInt32BE(i + 8 + n),
+          );
+          if (type === "IDAT") idat.push(body);
+          else if (type === "tEXt" || type === "IHDR") {
+            fields.push(createHash("sha256").update(body).digest("hex"));
+            if (body.subarray(0, 8).toString() === "Comment\0")
+              seed = JSON.parse(body.subarray(8)).seed;
+          }
+          i += 12 + n;
+        }
+        assert.ok(Number.isSafeInteger(seed));
+        return {
+          seed,
+          fields,
+          raw: createHash("sha256")
+            .update(inflateSync(Buffer.concat(idat)))
+            .digest("hex"),
+        };
+      }
+      const ref = uncompressed(native);
+      for (const j of pair) {
+        assert.ok(j.path.endsWith("seed" + ref.seed + "_01.png"));
+        const data = await panel.evaluate(async (j) => {
+          let d = await (
+            await navigator.storage.getDirectory()
+          ).getDirectoryHandle(j.target);
+          const parts = j.path.split("/"),
+            file = parts.pop();
+          for (const part of parts) d = await d.getDirectoryHandle(part);
+          const f = await (await d.getFileHandle(file)).getFile();
+          const reader = new FileReader();
+          return new Promise((resolve, reject) => {
+            reader.onload = () => resolve(reader.result.split(",")[1]);
+            reader.onerror = reject;
+            reader.readAsDataURL(f);
+          });
+        }, j);
+        assert.deepEqual(uncompressed(Buffer.from(data, "base64")), ref);
+      }
+      assert.equal(completed.stats.day.images, 5);
+      console.log(
+        "PNG matches native export: complete filtered RGBA scanlines, header, metadata and seed; both destinations, counted once",
+      );
+    }
     const second = {
       ...saved,
       id: crypto.randomUUID(),

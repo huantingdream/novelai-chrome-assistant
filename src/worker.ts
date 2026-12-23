@@ -60,6 +60,12 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       await resolveConflict(owner, m.rev, m.choice);
       return sync(true);
     }
+    if (
+      m.op === "renew" &&
+      (m.target === "local" || m.target === "folder") &&
+      typeof m.binding === "string"
+    )
+      return drain(false, { owner, target: m.target, binding: m.binding });
     if (m.op === "resume") return drain();
     if (m.op === "job") return retry(owner, m.id, m.action);
     if (m.op === "save") return edit(owner, (u) => save(u, m.p));

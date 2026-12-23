@@ -26,6 +26,7 @@ async function chooseDir(owner: string, t: string, renew: boolean) {
   prev ??= await get("system", key);
   const same = prev && (await handle.isSameEntry(prev.handle));
   await put("system", key, { id: same ? prev.id : uid(), handle });
+  if (renew && same) await api("renew", { owner, target: t, binding: prev.id });
   return "已授权 · " + handle.name;
 }
 export function Tasks({ state, run }: Props) {
@@ -55,7 +56,7 @@ export function Tasks({ state, run }: Props) {
             <Cloud />
           </div>
           <h3>暂无归档任务</h3>
-          <p>先到设置中授权保存目录。只有新生成的图片会加入队列。</p>
+          <p>先到设置中授权保存目录。新图将归档为带参数的 PNG。</p>
         </section>
       )}
       {jobs.map((j: any) => {
@@ -176,8 +177,9 @@ export function LocalSettings({ state, run }: Props) {
       </div>
       <section>
         <h3>设备目录</h3>
+        <p>各位置保存 PNG 原图，保留站点提供的提示词、角色配置和种子。</p>
         <p>
-          授权在当前设备生效。若侧边栏无法打开选择器，请使用独立设置页。授权后可在任务页重试。
+          授权在当前设备生效。若侧边栏无法打开选择器，请使用独立设置页。重新授权同一目录后，会自动补存因权限中断的图片。
         </p>
         {(["local", "folder"] as const).map((t) => (
           <article key={t}>
@@ -191,7 +193,12 @@ export function LocalSettings({ state, run }: Props) {
               </button>
             </div>
             <div className="row">
-              <small>{state.dirs[t] || "未授权"}</small>
+              <small>
+                {state.dirs[t]
+                  ? state.dirs[t] +
+                    (state.granted?.[t] ? " · 可写入" : " · 需授权")
+                  : "未授权"}
+              </small>
               {state.dirs[t] && (
                 <button
                   className="link"

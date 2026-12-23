@@ -1,3 +1,4 @@
+import { exportPNG } from "./export.ts";
 import { trackTrial } from "./trial.ts";
 import { as64, bus, images, isImagePage } from "./wire.ts";
 import {
@@ -251,7 +252,8 @@ function install() {
             throw Error("无原图");
           const output = images(new Uint8Array(d.bytes));
           if (!output.length) throw Error("原图格式暂不支持");
-          for (const b of output) {
+          for (const source of output) {
+            const b = await exportPNG(source);
             for (let i = 0; i < b.length; i += 393216)
               await api("piece", {
                 id: key,
