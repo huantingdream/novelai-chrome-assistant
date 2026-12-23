@@ -1,3 +1,10 @@
+import { configureLink, linkState } from "./vault.ts";
+import { all, put, get } from "./db.ts";
+import { sync, resolveConflict } from "./sync.ts";
+chrome.alarms.create("dataSync", { periodInMinutes: 5 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "dataSync") void sync();
+});
 import { monitor, stats } from "./monitor.ts";
 import { queueState, drain, begin, collect, retry } from "./queue.ts";
 chrome.alarms.create("resume", { periodInMinutes: 1 });
@@ -13,17 +20,28 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   if (s.url?.startsWith(chrome.runtime.getURL(""))) {
     if (m.owner && m.owner !== owner) throw Error("当前账号已变更，请重新打开");
     if (m.op === "state") {
-      const u = await user(owner);
-      if (!u.items.length)
-        await edit(owner, (x) => {
-          if (!x.items.length) x.settings = u.settings;
-        });
+      const u =
+        (await get<Awaited<ReturnType<typeof user>>>("users", owner)) ??
+        (await edit(owner, () => {}));
       return {
         ...u,
         stats: await stats(u),
+        ...(await linkState(owner)),
+        conflicts: await all("conflicts", owner),
         ...(await queueState(owner)),
         items: u.items.filter((p) => !p.deleted),
       };
+    }
+    if (m.op === "dav" || m.op === "forget") {
+      await configureLink(owner, m);
+      await put("system", owner + "/status", null);
+      if (m.op === "dav") void drain(true);
+      return;
+    }
+    if (m.op === "sync") return sync(true);
+    if (m.op === "resolve") {
+      await resolveConflict(owner, m.rev, m.choice);
+      return sync(true);
     }
     if (m.op === "resume") return drain();
     if (m.op === "job") return retry(owner, m.id, m.action);
@@ -40,7 +58,14 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     new URL(s.url).origin === "https://novelai.net" &&
     isImagePage(new URL(s.url).pathname)
   ) {
-    if (m.op === "meter" || m.op === "reset") return monitor(m);
+    if (m.op === "meter" || m.op === "reset") {
+      const data = await monitor(m);
+      if (data?.owner && owner !== data.owner) {
+        void drain(true);
+        void sync();
+      }
+      return data;
+    }
     if (m.op === "begin") return begin(owner, s.tab.id, m);
     if (["piece", "image", "finish"].includes(m.op))
       return collect(owner, s.tab.id, m);

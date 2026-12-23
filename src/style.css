@@ -393,3 +393,16 @@ input[type="checkbox"] {
   align-items: center;
   gap: 8px;
 }
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow: auto;
+  background: #111521;
+  padding: 10px;
+  font-size: 12px;
+}
+summary {
+  cursor: pointer;
+  color: #c8bbff;
+}

@@ -1,9 +1,10 @@
+import { loopback, verifyDav } from "./loopback.mjs";
 import { chromium } from "playwright";
 import { strict as assert } from "node:assert";
 import { resolve } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-const root = resolve(process.env.EXT_DIR || "dist");
+let root = resolve(process.env.EXT_DIR || "dist");
 const profile = await mkdtemp(tmpdir() + "/nai-studio-");
 const live = process.env.LIVE_NAI === "1";
 const snap = async (p, name) => {
@@ -15,11 +16,21 @@ const launch = () =>
     headless: true,
     channel: "chromium",
     executablePath: process.env.CHROME_BIN || undefined,
-    args: ["--disable-extensions-except=" + root, "--load-extension=" + root],
+    args: [
+      "--disable-extensions-except=" + root,
+      "--load-extension=" + root,
+      ...(fixture
+        ? ["--ignore-certificate-errors-spki-list=" + fixture.hash]
+        : []),
+    ],
     viewport: { width: 1450, height: 1050 },
   });
-let ctx;
+let ctx, fixture;
 try {
+  if (!live && process.env.TEST_DAV === "1") {
+    fixture = await loopback(profile, root);
+    root = fixture.target;
+  }
   ctx = await launch();
   const sw =
     ctx.serviceWorkers()[0] || (await ctx.waitForEvent("serviceworker"));
@@ -223,9 +234,11 @@ try {
     await panel.reload();
     await press("用量");
     await snap(panel, "quota");
+    if (fixture) await verifyDav(fixture, page, panel, u, png, path, dataURL);
   }
   assert.deepEqual(errors, []);
 } finally {
+  fixture?.close();
   await ctx?.close();
   await rm(profile, { recursive: true, force: true });
 }

@@ -32,7 +32,10 @@ function start(url: string) {
         emit({ kind: "reset" });
         return;
       }
-      if (!r.ok) return;
+      if (!r.ok) {
+        if (route === "batch") emit({ kind: "failed", id });
+        return;
+      }
       if (route === "info") {
         const data = await r.json();
         const account = await accountId(data);
@@ -40,8 +43,8 @@ function start(url: string) {
           emit({ kind: "meter", account, meter: subscription(data) });
       } else {
         const bytes = await r.arrayBuffer();
-        if (ticket === serial && bytes.byteLength <= 128 * 1024 * 1024)
-          emit({ kind: "result", id, bytes });
+        if (bytes.byteLength > 128 * 1024 * 1024) throw Error("size");
+        if (ticket === serial) emit({ kind: "result", id, bytes });
       }
     } catch {
       if (route === "batch") emit({ kind: "failed", id });
@@ -61,7 +64,7 @@ window.fetch = function (input, init) {
   if (finish)
     void pending.then(
       (response) => finish(() => response.clone()),
-      () => {},
+      () => finish(() => Response.error()),
     );
   return pending;
 };
@@ -73,7 +76,7 @@ XMLHttpRequest.prototype.open = function (
   const finish = start(String(args[1]));
   if (finish)
     this.addEventListener(
-      "load",
+      "loadend",
       () =>
         void finish(
           () =>

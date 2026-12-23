@@ -1,3 +1,5 @@
+import { connection } from "./vault.ts";
+import { identical, Pause, Temporary } from "./dav.ts";
 import { active, all, get, put, edit, user, db } from "./db.ts";
 import type { Target, Archive } from "./model.ts";
 import { format, seed, bytes64 } from "./wire.ts";
@@ -9,6 +11,8 @@ type Batch = {
   name: string;
   rule: Archive;
   count: number;
+  completed?: number;
+  presetRev?: string;
   cost?: number;
   seed?: number;
   file: boolean;
@@ -59,6 +63,7 @@ export async function begin(owner: string, tab: number, m: any) {
   const p = u.items.find((x) => x.id === m.preset && !x.deleted);
   const rule = p?.archive ?? u.settings.archive;
   const batch: Batch = {
+    presetRev: p?.rev,
     owner,
     id: m.id,
     now: Date.now(),
@@ -73,11 +78,18 @@ export async function begin(owner: string, tab: number, m: any) {
   if (Number.isSafeInteger(m.seed) && m.seed >= 0) batch.seed = m.seed;
   for (const t of new Set(rule.dest))
     batch.binding[t] = (await get("system", owner + "/" + t))?.id;
-  unfinished.set(tab + ":" + m.id, { batch, chunks: [], size: 0 });
+  await put("system", "batch/" + tab + ":" + m.id, batch);
 }
 export async function collect(owner: string, tab: number, m: any) {
-  const key = tab + ":" + m.id,
-    entry = unfinished.get(key);
+  const key = "batch/" + tab + ":" + m.id;
+  let entry = unfinished.get(key);
+  if (!entry) {
+    const saved = await get<Batch>("system", key);
+    if (saved?.owner === owner && Date.now() - saved.now < 10 * 60e3) {
+      entry = { batch: saved, chunks: [], size: 0 };
+      unfinished.set(key, entry);
+    }
+  }
   if (!entry || entry.batch.owner !== owner)
     throw Error("账号或批次已变更，请使用站点原生下载");
   const { batch, chunks } = entry;
@@ -97,6 +109,7 @@ export async function collect(owner: string, tab: number, m: any) {
     const ext = format(b);
     if (!ext || batch.count >= 32) throw Error("原图格式异常");
     const index = batch.count++;
+    batch.completed ??= Date.now();
     const image = owner + "/" + batch.id + "-" + index;
     const path = pathFor(
       batch.rule,
@@ -108,9 +121,10 @@ export async function collect(owner: string, tab: number, m: any) {
       ext,
     );
     const tx = (await db).transaction(
-      ["photos", "jobs", "events"],
+      ["photos", "jobs", "events", "system"],
       "readwrite",
     );
+    await tx.objectStore("system").put(batch, key);
     if (batch.rule.dest.length)
       await tx.objectStore("photos").put(
         new Blob([b.buffer as ArrayBuffer], {
@@ -140,13 +154,19 @@ export async function collect(owner: string, tab: number, m: any) {
     await tx
       .objectStore("events")
       .put(
-        { id: batch.id, time: batch.now, count: batch.count, cost: batch.cost },
+        {
+          id: batch.id,
+          time: batch.completed,
+          count: batch.count,
+          cost: batch.cost,
+        },
         owner + "/" + batch.id,
       );
     await tx.done;
     return;
   }
   unfinished.delete(key);
+  await (await db).delete("system", key);
   if (m.error || !batch.count)
     await edit(owner, (u) => {
       u.info = "未取得完整原图，请在 NovelAI 使用原生下载。";
@@ -166,13 +186,7 @@ export async function queueState(owner: string) {
       .concat(list.filter((j) => j.state === "done").slice(0, 25)),
   };
 }
-export async function identical(a: Blob, b: Blob) {
-  if (a.size !== b.size) return false;
-  const x = new Uint8Array(await a.arrayBuffer()),
-    y = new Uint8Array(await b.arrayBuffer());
-  return x.every((v, i) => v === y[i]);
-}
-export class Pause extends Error {}
+
 async function writeLocal(j: Job, data: Blob) {
   const f = await get<Folder>("system", j.owner + "/" + j.target);
   if (
@@ -237,26 +251,68 @@ async function processJob(j: Job) {
   try {
     const data = await get<Blob>("photos", j.image);
     if (!data) throw new Pause("原图不可用");
-    if (j.target === "dav") throw new Pause("请配置 WebDAV");
-    else await writeLocal(j, data);
+    if (j.target === "dav") {
+      const { l, client } = await connection(j.owner);
+      if (!l.media) throw new Pause("请在 WebDAV 设置开启原图上传");
+      if (j.binding && j.binding !== l.id)
+        throw new Pause("目标已变更，请核对后重试");
+      j.binding = l.id;
+      j.actual = await client.upload(
+        "NovelAI/" + j.owner + "/images/" + j.path,
+        data,
+        j.ask,
+        j.actual,
+        async (name) => {
+          j.actual = name;
+          await put("jobs", j.id, j);
+        },
+      );
+    } else await writeLocal(j, data);
     j.state = "done";
     j.reason = "";
     await put("jobs", j.id, j);
     await clean(j);
   } catch (e) {
     j.reason =
-      e instanceof Pause ? e.message : "写入失败，请检查目录权限和剩余空间";
+      e instanceof Pause || e instanceof Temporary
+        ? e.message
+        : "写入失败，请检查目录权限和剩余空间";
     if (e instanceof Pause || j.manual || j.target !== "dav")
       j.state = "paused";
     j.after = Date.now() + retryDelay(j.tries++);
     await put("jobs", j.id, j);
   }
 }
-export async function drain() {
+export async function drain(resume = false) {
   return navigator.locks.request("archive", async () => {
     const owner = await active();
+    const storage = await db;
+    const keys = await storage.getAllKeys(
+      "system",
+      IDBKeyRange.bound("batch/", "batch/\uffff"),
+    );
+    for (const key of keys) {
+      const b = await storage.get("system", key);
+      if (b && Date.now() - b.now > 10 * 60e3) {
+        unfinished.delete(String(key));
+        await storage.delete("system", key);
+      }
+    }
     const list = await all<Job>("jobs", owner);
-    for (const j of list) if (j.state === "waiting") await processJob(j);
+    for (const j of list) {
+      if (
+        resume &&
+        j.target === "dav" &&
+        j.state === "paused" &&
+        /请先配置|重新输入|请重新授权|请先在|授权失败|请在 WebDAV/.test(
+          j.reason,
+        )
+      ) {
+        j.state = "waiting";
+        j.after = 0;
+      }
+      if (j.state === "waiting") await processJob(j);
+    }
     const stale = list
       .filter((j) => j.state === "done")
       .sort((a, b) => b.time - a.time)

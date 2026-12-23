@@ -1,0 +1,207 @@
+import { createServer } from "node:https";
+import { X509Certificate, createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { readFile, writeFile, cp } from "node:fs/promises";
+import { resolve } from "node:path";
+import { strict as assert } from "node:assert";
+
+// This isolated test profile trusts only the disposable test certificate.
+// The distributable has no loopback host permission.
+export async function loopback(profile, source) {
+  const target = resolve(profile, "test-build");
+  await cp(source, target, { recursive: true });
+  const f = resolve(target, "manifest.json");
+  const m = JSON.parse(await readFile(f, "utf8"));
+  m.host_permissions.push("https://127.0.0.1/*");
+  await writeFile(f, JSON.stringify(m));
+  const pem = resolve(profile, "webdav.pem"),
+    pk = resolve(profile, "webdav.key");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      pk,
+      "-out",
+      pem,
+      "-days",
+      "1",
+      "-subj",
+      "/CN=127.0.0.1",
+    ],
+    { stdio: "ignore" },
+  );
+  const cert = await readFile(pem);
+  const hash = createHash("sha256")
+    .update(
+      new X509Certificate(cert).publicKey.export({
+        format: "der",
+        type: "spki",
+      }),
+    )
+    .digest("base64");
+  const files = new Map();
+  const auth =
+    "Basic " + Buffer.from("fixture:session-test").toString("base64");
+  const etag = (b) => '"' + createHash("sha256").update(b).digest("hex") + '"';
+  const server = createServer(
+    { key: await readFile(pk), cert },
+    async (req, res) => {
+      const done = (status, body) => {
+        res.statusCode = status;
+        res.end(body);
+      };
+      if (req.headers.authorization !== auth) return done(401);
+      const path = req.url;
+      if (req.method === "MKCOL") return done(201);
+      if (req.method === "PROPFIND")
+        return done(
+          207,
+          '<d:multistatus xmlns:d="DAV:">' +
+            [...files.keys()]
+              .filter((n) => n.startsWith(path))
+              .map((n) => "<d:response><d:href>" + n + "</d:href></d:response>")
+              .join("") +
+            "</d:multistatus>",
+        );
+      const old = files.get(path);
+      if (req.method === "DELETE") {
+        files.delete(path);
+        return done(204);
+      }
+      if (req.method === "GET") {
+        if (!old) return done(404);
+        res.setHeader("ETag", etag(old));
+        return done(200, old);
+      }
+      if (req.method !== "PUT") return done(400);
+      const data = [];
+      for await (const b of req) data.push(b);
+      if (
+        (old && req.headers["if-none-match"] === "*") ||
+        (req.headers["if-match"] &&
+          (!old || etag(old) !== req.headers["if-match"]))
+      )
+        return done(412);
+      files.set(path, Buffer.concat(data));
+      return done(old ? 204 : 201);
+    },
+  );
+  await new Promise((resolve, reject) =>
+    server.once("error", reject).listen(0, "127.0.0.1", resolve),
+  );
+  return {
+    target,
+    hash,
+    url: "https://127.0.0.1:" + server.address().port + "/root/",
+    files,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+export async function verifyDav(fixture, page, panel, u, png, path, dataURL) {
+  const { owner } = u;
+  const call = (op, x = {}) =>
+    panel.evaluate(
+      async (msg) => {
+        const r = await chrome.runtime.sendMessage(msg);
+        if (r.error) throw Error(r.error);
+        return r.data;
+      },
+      { op, ...x },
+    );
+  const cfg = {
+    owner,
+    url: fixture.url,
+    login: "fixture",
+    password: "session-test",
+    remember: false,
+    config: true,
+    media: true,
+    stats: true,
+  };
+  const visit = (url) =>
+    page.evaluate((url) => fetch(url).then((r) => r.json()), url);
+  await call("dav", cfg);
+  assert.equal((await call("state")).unlocked, true);
+  await panel.evaluate(() => chrome.storage.session.clear());
+  await visit(dataURL);
+  await page.waitForTimeout(400);
+  assert.equal((await call("state")).unlocked, false);
+  await call("dav", { ...cfg, remember: true });
+  await call("settings", {
+    owner,
+    settings: {
+      ...u.settings,
+      archive: { ...u.settings.archive, dest: ["dav"] },
+    },
+  });
+  await visit(path);
+  const getPhotos = () =>
+    [...fixture.files.entries()].filter(([p]) => p.endsWith(".png"));
+  for (let i = 0; i < 40 && getPhotos().length < 4; i++)
+    await page.waitForTimeout(200);
+  assert.equal(getPhotos().length, 4);
+  for (const [p, b] of getPhotos()) {
+    assert.ok(p.includes("/" + owner + "/images/"));
+    assert.deepEqual(b, Buffer.from(png, "base64"));
+  }
+  assert.equal((await call("state")).stats.day.images, 4);
+  assert.equal(await call("sync", { owner }), "同步完成");
+  const [remote, body] = [...fixture.files.entries()].find(([k]) =>
+    k.endsWith(".json"),
+  );
+  assert.ok(
+    !/session-test|fixture|127\.0\.0\.1|password/.test(body.toString()),
+  );
+  const other =
+    remote.slice(0, remote.lastIndexOf("/") + 1) +
+    crypto.randomUUID() +
+    ".json";
+  fixture.files.set(
+    other,
+    Buffer.from(
+      JSON.stringify({
+        schema: 1,
+        owner,
+        events: [
+          { id: crypto.randomUUID(), time: Date.now(), count: 2, cost: 3 },
+        ],
+      }),
+    ),
+  );
+  for (let n = 0; n < 2; n++)
+    assert.equal(await call("sync", { owner }), "同步完成");
+  assert.equal((await call("state")).stats.day.images, 6);
+  assert.equal((await call("state")).stats.day.estimated, 15);
+  await panel.evaluate(() => chrome.storage.session.clear());
+  const info = "https://api.novelai.net/user/information";
+  await page.route(info, (r) =>
+    r.fulfill({
+      headers: { "access-control-allow-origin": "*" },
+      json: { accountCreatedAt: 1800000000 },
+    }),
+  );
+  await visit(info);
+  await page.waitForTimeout(300);
+  const stranger = await call("state");
+  assert.notEqual(stranger.owner, owner);
+  assert.equal(stranger.unlocked, false);
+  assert.equal(stranger.stats.day.images, 0);
+  await visit(dataURL);
+  await page.waitForTimeout(500);
+  assert.equal((await call("state")).unlocked, true);
+  await call("forget", { owner });
+  assert.equal((await call("state")).unlocked, false);
+  assert.equal(getPhotos().length, 4);
+  assert.equal(fixture.files.size, 6);
+  console.log(
+    "HTTPS WebDAV: 4 original files, 4+2 deduplicated events, isolated secrets, forget OK",
+  );
+}

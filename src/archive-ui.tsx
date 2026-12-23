@@ -1,3 +1,4 @@
+import { DavUI, Conflicts } from "./dav-ui.tsx";
 import { useState } from "react";
 import {
   FolderOpen,
@@ -46,6 +47,7 @@ export function Tasks({ state, run }: Props) {
         </button>
       </div>
       <p>{state.info || "生成新图后显示各位置的保存状态。"}</p>
+      <Conflicts state={state} run={run} />
       {!jobs.length && (
         <section className="empty">
           <div className="orb">
@@ -186,6 +188,7 @@ export function LocalSettings({ state, run }: Props) {
         ))}
         <small>网盘客户端负责将同步目录上传至云端。</small>
       </section>
+      <DavUI key={owner + (state.link?.id || "")} state={state} run={run} />
       <h2>全局归档规则</h2>
       <RouteEditor a={s.archive} update={(archive) => set({ ...s, archive })} />
       <section>
