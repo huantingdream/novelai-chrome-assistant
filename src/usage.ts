@@ -12,7 +12,8 @@ export const reading = z
     total: val,
     percent: val,
     boost: val,
-    trial: val,
+    trial: val.int(),
+    trialLimit: val.int().positive(),
   })
   .partial();
 export const event = z.object({
@@ -52,9 +53,14 @@ export function alerts(m: Meter, p: Prefs, now = Date.now()) {
   const warnings: string[] = [];
   if (m.total !== undefined && m.total <= p.anlas && m.tier !== "Paper")
     warnings.push("Anlas 余额偏低");
-  if (m.percent !== undefined && m.percent <= p.usage)
+  if (m.tier !== "Paper" && m.percent !== undefined && m.percent <= p.usage)
     warnings.push("V5 剩余用量不足");
-  if (m.tier === "Paper" && m.trial !== undefined && m.trial <= 1)
+  if (
+    m.tier === "Paper" &&
+    m.trialLimit !== undefined &&
+    m.trial !== undefined &&
+    m.trial <= 1
+  )
     warnings.push("试用图片次数不足");
   if (m.expires && m.expires > now && m.expires - now <= p.days * 86400e3)
     warnings.push("订阅即将到期");

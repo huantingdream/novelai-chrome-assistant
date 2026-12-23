@@ -4,6 +4,7 @@ const number = (value?: number) =>
   value === undefined ? "—" : value.toLocaleString("zh-CN");
 export function Usage({ state }: { state: State }) {
   const m = state.meter;
+  const trial = m.tier === "Paper" && m.trialLimit !== undefined;
   return (
     <>
       <div className="row">
@@ -22,26 +23,40 @@ export function Usage({ state }: { state: State }) {
       ))}
       <section className="meter">
         <div className="row">
-          <b>{m.tier || "套餐暂不可用"}</b>
+          <b>{trial ? "免费试用" : m.tier || "套餐暂不可用"}</b>
           <span className="spacer" />
           <small>
-            {m.active === false
-              ? "未激活"
-              : m.expires
-                ? "有效期至 " + new Date(m.expires).toLocaleDateString()
-                : "—"}
+            {trial
+              ? "按生图页显示"
+              : m.active === false
+                ? "未激活"
+                : m.expires
+                  ? "有效期至 " + new Date(m.expires).toLocaleDateString()
+                  : "—"}
           </small>
         </div>
-        <div className="num">
-          {number(m.total)} <small>Anlas</small>
-        </div>
-        <div className="row">
-          <span>订阅 {number(m.fixed)}</span>
-          <span className="spacer" />
-          <span>另购 {number(m.paid)}</span>
-        </div>
-        {m.tier === "Paper" && <p>试用剩余 {number(m.trial)} 张</p>}
-        {m.percent !== undefined && (
+        {trial ? (
+          <>
+            <div className="num">
+              {number(m.trial)} <small>/ {number(m.trialLimit)} 次可用</small>
+            </div>
+            <progress max={m.trialLimit} value={m.trial} />
+            <p>余额 {number(m.total)} Anlas · 免费次数单独计算</p>
+          </>
+        ) : (
+          <>
+            <div className="num">
+              {number(m.total)} <small>Anlas</small>
+            </div>
+            <div className="row">
+              <span>订阅 {number(m.fixed)}</span>
+              <span className="spacer" />
+              <span>另购 {number(m.paid)}</span>
+            </div>
+            {m.tier === "Paper" && <p>等待生图页显示免费试用次数</p>}
+          </>
+        )}
+        {m.tier !== "Paper" && m.percent !== undefined && (
           <>
             <hr />
             <div className="row">
@@ -55,7 +70,7 @@ export function Usage({ state }: { state: State }) {
         <small>
           {m.at
             ? "最近读取 " + new Date(m.at).toLocaleString()
-            : "在 NovelAI 登录后刷新生图页面，暂时未读到的数据以横线表示。"}
+            : "打开已登录的生图页后将自动识别，无需刷新。"}
         </small>
       </section>
       <h3 className="row">

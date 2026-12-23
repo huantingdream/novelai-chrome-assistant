@@ -38,7 +38,7 @@ export async function secret(owner: string, l: Link) {
   return new TextDecoder().decode(raw);
 }
 export async function connection(owner: string) {
-  if (owner === "local") throw new Pause("请先在 NovelAI 登录并刷新页面");
+  if (owner === "local") throw new Pause("请先在 NovelAI 登录后等待识别");
   const l = await get<Link>("system", keyOf(owner));
   if (!l) throw new Pause("请先配置 WebDAV");
   const password = await secret(owner, l);
@@ -60,7 +60,7 @@ export async function connection(owner: string) {
   return { l, client };
 }
 export async function configureLink(owner: string, m: any) {
-  if (owner === "local") throw new Pause("请先登录 NovelAI 并刷新生图页");
+  if (owner === "local") throw new Pause("请先登录 NovelAI 并等待识别");
   const old = await get<Link>("system", keyOf(owner));
   if (m.op === "forget") {
     if (old) {

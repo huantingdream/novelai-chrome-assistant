@@ -427,11 +427,21 @@ function App() {
     [busy, setBusy] = useState(false);
   const refresh = async () => setState(await api("state"));
   useEffect(() => {
-    refresh().catch((e) => show(e.message));
+    void api("attach")
+      .catch(() => {})
+      .then(refresh)
+      .catch((e) => show(e.message));
+    const refreshMeter = (m: any) => {
+      if (m.op === "updated") void refresh().catch(() => {});
+    };
+    chrome.runtime.onMessage.addListener(refreshMeter);
     const timer = setInterval(() => {
       if (!document.hidden) refresh().catch(() => {});
     }, 3500);
-    return () => clearInterval(timer);
+    return () => {
+      clearInterval(timer);
+      chrome.runtime.onMessage.removeListener(refreshMeter);
+    };
   }, []);
   useEffect(() => {
     if (toast) {
@@ -651,12 +661,32 @@ function App() {
                   )}
                 <small className="foot">
                   {owner === "local"
-                    ? "本机模式 · 登录后刷新生图页以识别账号"
+                    ? "本机模式 · 登录后自动识别账号"
                     : "账号 " + owner.slice(0, 8) + " · 数据按账号隔离"}
                 </small>
               </>
             )}
-            {tab === 1 && <Usage state={state} />}
+            {tab === 1 && (
+              <>
+                <Usage state={state} />
+                <section>
+                  <h3>账号连接</h3>
+                  <p>
+                    网页余额与试用次数会自动更新。若安装前已打开网页，可在后台临时打开一个生图页核对套餐。当前草稿保持不变。
+                  </p>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        await api("attach");
+                        return page<string>("verify");
+                      })
+                    }
+                  >
+                    核对账号 · 不刷新当前页
+                  </button>
+                </section>
+              </>
+            )}
             {tab === 2 && <Tasks state={state} run={run} />}
             {tab === 3 && (
               <LocalSettings

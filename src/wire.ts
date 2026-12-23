@@ -1,5 +1,5 @@
 import { unzipSync } from "fflate";
-export const bus = "nai-studio-v1";
+export const bus = "nai-studio-v2";
 export { imagePage as isImagePage } from "./features.ts";
 export function channel(url: string) {
   const u = new URL(url);
@@ -28,6 +28,7 @@ export interface Meter {
   percent?: number;
   boost?: number;
   trial?: number;
+  trialLimit?: number;
   at?: number;
 }
 export const numeric = (v: unknown) =>

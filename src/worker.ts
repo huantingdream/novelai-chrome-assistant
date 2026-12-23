@@ -1,3 +1,8 @@
+import { attach, verify, screen, changed } from "./attach.ts";
+import { reading } from "./usage.ts";
+chrome.runtime.onInstalled.addListener(() => {
+  void attach();
+});
 import { configureLink, linkState } from "./vault.ts";
 import { all, put, get } from "./db.ts";
 import { sync, resolveConflict } from "./sync.ts";
@@ -22,12 +27,14 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   const owner = await active();
   if (s.url?.startsWith(chrome.runtime.getURL(""))) {
     if (m.owner && m.owner !== owner) throw Error("当前账号已变更，请重新打开");
+    if (m.op === "attach") return attach();
     if (m.op === "state") {
       const u =
         (await get<Awaited<ReturnType<typeof user>>>("users", owner)) ??
         (await edit(owner, () => {}));
       return {
         ...u,
+        meter: (await screen(owner)) ?? u.meter,
         stats: await stats(u),
         ...(await linkState(owner)),
         conflicts: await all("conflicts", owner),
@@ -64,6 +71,22 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     const bound = (await chrome.storage.session.get(key))[key] as
       { owner: string; document?: string } | undefined;
     const verified = bound?.owner === owner && bound?.document === s.documentId;
+    if (
+      m.op === "verify" &&
+      s.documentId &&
+      isImagePage(new URL(s.url).pathname)
+    )
+      return verify(s.tab.id, s.documentId, s.tab.windowId);
+    if (m.op === "visible" && isImagePage(new URL(s.url).pathname)) {
+      const meter = reading.parse(m.meter);
+      if (verified && owner !== "local") await monitor({ op: "meter", meter });
+      else if (owner === "local" && meter.trialLimit !== undefined)
+        await chrome.storage.session.set({
+          screen: { meter, at: Date.now(), tab: s.tab.id },
+        });
+      changed();
+      return;
+    }
     if (m.op === "meter" || m.op === "reset") {
       if (m.op === "meter" && !m.account && !verified) return;
       if (m.op === "reset" && m.passive && bound && bound.owner !== owner)
@@ -78,15 +101,22 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         void drain(true);
         void sync();
       }
+      changed();
       return data;
     }
     if (!isImagePage(new URL(s.url).pathname)) throw Error("请打开生图页");
     if ((owner !== "local" && !verified) || (m.owner && m.owner !== owner))
-      throw Error("此标签页的账号尚未核对，请刷新生图页");
+      throw Error("请在用量页核对当前账号，无需刷新");
     if (m.op === "begin") return begin(owner, s.tab.id, m);
     if (["piece", "image", "finish"].includes(m.op))
       return collect(owner, s.tab.id, m);
     if (m.op === "form") {
+      if (
+        (await chrome.storage.session.get("probe:" + s.tab.id))[
+          "probe:" + s.tab.id
+        ]
+      )
+        return { p: null, owner, prefs: (await user(owner)).settings };
       const u = await user(owner);
       return {
         owner,

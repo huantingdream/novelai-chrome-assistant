@@ -1,3 +1,4 @@
+import { combineMeter } from "./trial.ts";
 import { active, edit, all, type User } from "./db.ts";
 import { reading, summarize, alerts, type Entry } from "./usage.ts";
 export async function stats(u: User) {
@@ -6,7 +7,7 @@ export async function stats(u: User) {
 export async function monitor(m: any) {
   const before = await active();
   if (m.op === "reset") {
-    await chrome.storage.session.remove("owner");
+    await chrome.storage.session.remove(["owner", "screen"]);
     await chrome.action.setBadgeText({ text: "" });
     return;
   }
@@ -15,7 +16,10 @@ export async function monitor(m: any) {
       ? m.account
       : before;
   const meter = reading.parse(m.meter);
-  if (owner !== before) await chrome.storage.session.set({ owner });
+  if (owner !== before) {
+    await chrome.storage.session.remove("screen");
+    await chrome.storage.session.set({ owner });
+  }
   if (owner === "local") return;
   if (!Object.keys(meter).length) {
     if (owner !== before) await chrome.action.setBadgeText({ text: "" });
@@ -23,9 +27,7 @@ export async function monitor(m: any) {
   }
   let fresh: string[] = [];
   const u = await edit(owner, (u) => {
-    const existing =
-      u.meter.at && Date.now() - u.meter.at < 12 * 3600e3 ? u.meter : {};
-    u.meter = { ...existing, ...meter, at: Date.now() };
+    u.meter = combineMeter(u.meter, meter);
     const next = alerts(u.meter, u.settings);
     fresh = next.filter((item) => !u.alerts.includes(item));
     u.alerts = next;

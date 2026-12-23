@@ -1,3 +1,4 @@
+import { parseTrial } from "./trial.ts";
 import { blank, labels, type Preset, type Fields, type Key } from "./model.ts";
 import { compose, type Last } from "./compose.ts";
 const sleep = (ms = 80) => new Promise((r) => setTimeout(r, ms));
@@ -74,6 +75,7 @@ export const generate = () =>
 export function quote() {
   const b = generate(),
     label = value(b);
+  if (/\bFree\b|免费|免費|無料/i.test(label)) return 0;
   const price = b?.matches(".image-gen-generate-button")
     ? many("span", b)
         .map(value)
@@ -82,6 +84,15 @@ export function quote() {
   if (price) return Number(price.replace(/,/g, ""));
   const match = label.match(/([\d,]+)\s*Anlas/i);
   return match ? Number(match[1].replace(/,/g, "")) : undefined;
+}
+export function visibleMeter() {
+  const total = balance();
+  for (const b of many('button,[role="button"]')) {
+    if (!shown(b) || !b.textContent?.includes("/")) continue;
+    const trial = parseTrial(b.innerText || b.textContent);
+    if (trial) return { ...trial, ...(total !== undefined ? { total } : {}) };
+  }
+  return total !== undefined ? { total } : {};
 }
 export function balance() {
   const el = exact("span", /^Anlas\s*[:：]?$/i);

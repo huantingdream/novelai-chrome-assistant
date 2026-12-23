@@ -36,10 +36,7 @@ export function DavUI({ state, run }: Props) {
         <small>{unlocked ? "已授权" : "未连接"}</small>
       </div>
       {owner === "local" ? (
-        <p>
-          为防止账号混用，请先在 NovelAI
-          登录，刷新生图页，等插件识别账号后再连接。
-        </p>
+        <p>为防止账号混用，请先在 NovelAI 登录，待自动识别账号后再连接。</p>
       ) : (
         <>
           <label>

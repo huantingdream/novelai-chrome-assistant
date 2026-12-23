@@ -468,6 +468,36 @@ try {
     await panel.reload();
     await press("用量");
     await snap(panel, "quota");
+    const trialURL = "https://api.novelai.net/user/subscription";
+    await page.route(trialURL, (r) =>
+      r.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: { tier: 0, trialImagesLeft: 0 },
+      }),
+    );
+    await page.bringToFront();
+    await page.evaluate((url) => {
+      const b = document.createElement("button");
+      b.id = "trial";
+      b.textContent = "Free Trial 3/30 image generations remaining.";
+      document.body.append(b);
+      return fetch(url).then((r) => r.json());
+    }, trialURL);
+    await pollState(
+      (d) =>
+        d.meter.trial === 3 && d.meter.trialLimit === 30 && !d.alerts.length,
+    );
+    await send("attach");
+    await send("attach");
+    await page.evaluate(() => {
+      document.getElementById("trial").textContent =
+        "Free Trial 2/30 image generations remaining.";
+    });
+    await pollState((d) => d.meter.trial === 2);
+    assert.equal((await prompt.innerText()).trim(), "keep this draft");
+    console.log(
+      "visible trial 3/30 -> 2/30, draft and page survive reconnect OK",
+    );
     if (fixture)
       await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {
         await ctx.close();

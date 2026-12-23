@@ -2,15 +2,17 @@ import { build } from "vite";
 import { writeFile } from "node:fs/promises";
 import { zlibSync } from "fflate";
 import { crc32 } from "node:zlib";
+const outDir = process.env.NAI_OUT || "dist";
 await build({
   base: "./",
-  build: { target: "chrome116", modulePreload: false },
+  build: { outDir, target: "chrome116", modulePreload: false },
 });
 for (const name of ["worker", "content", "bridge"]) {
   await build({
     configFile: false,
     publicDir: false,
     build: {
+      outDir,
       emptyOutDir: false,
       target: "chrome116",
       lib: {
@@ -59,7 +61,7 @@ for (const s of [16, 32, 48, 128]) {
     }
   }
   await writeFile(
-    "dist/mark" + s + ".png",
+    outDir + "/mark" + s + ".png",
     Buffer.concat([
       Buffer.from("89504e470d0a1a0a", "hex"),
       chunk(

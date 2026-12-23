@@ -21,7 +21,7 @@ export async function page<T = any>(op: string, data: object = {}): Promise<T> {
     .sendMessage(tab.id, { op, ...data })
     .catch(() => null);
   if (!res || res.error)
-    throw Error(res?.error || "请刷新 NovelAI 生图页后重试");
+    throw Error(res?.error || "请在用量页重新连接当前标签页");
   return res.data;
 }
 export type State = User & { [k: string]: any };
