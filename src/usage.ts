@@ -49,6 +49,7 @@ export function summarize(list: Entry[], zone: string, now = Date.now()) {
   }
   return { day, month };
 }
+export const TRIAL_ALERT = "试用图片次数不足";
 export function alerts(m: Meter, p: Prefs, now = Date.now()) {
   if (!m.at || now - m.at > 12 * 3600e3) return [];
   const warnings: string[] = [];
@@ -57,12 +58,13 @@ export function alerts(m: Meter, p: Prefs, now = Date.now()) {
   if (m.tier !== "Paper" && m.percent !== undefined && m.percent <= p.usage)
     warnings.push("V5 剩余用量不足");
   if (
+    !p.muteTrialAlert &&
     m.tier === "Paper" &&
     m.trialLimit !== undefined &&
     m.trial !== undefined &&
     m.trial <= 1
   )
-    warnings.push("试用图片次数不足");
+    warnings.push(TRIAL_ALERT);
   if (m.expires && m.expires > now && m.expires - now <= p.days * 86400e3)
     warnings.push("订阅即将到期");
   return warnings;

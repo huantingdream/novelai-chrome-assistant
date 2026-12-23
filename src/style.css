@@ -611,6 +611,12 @@ article {
   border-color: rgba(168, 199, 250, 0.25);
 }
 
+.tag-pill.coral {
+  background: var(--coral-tonal);
+  color: var(--coral);
+  border-color: rgba(242, 139, 130, 0.28);
+}
+
 .preset-snippet {
   margin: 10px 0;
   padding: 8px 10px;
@@ -910,10 +916,24 @@ progress.m3-bar::-webkit-progress-value {
   border: 1px solid rgba(253, 214, 99, 0.24);
   border-radius: 11px;
   padding: 8px 11px;
+  margin: 8px 0;
   display: flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
+}
+
+.warn-dismiss {
+  color: var(--amber);
+  padding: 3px 7px;
+  font-size: 11.5px;
+  gap: 4px;
+  flex: none;
+}
+
+.warn-dismiss:hover:not(:disabled) {
+  background: rgba(253, 214, 99, 0.14);
+  color: #ffe694;
 }
 
 pre {
@@ -1193,7 +1213,7 @@ summary {
   margin: 7px 0;
 }
 
-/* Secondary Sub-Tabs for Settings */
+/* Secondary Sub-Tabs for Settings & Presets */
 .sub-nav {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1203,6 +1223,227 @@ summary {
   background: var(--surface-1);
   border: 1px solid var(--line);
   border-radius: 11px;
+}
+
+.sub-nav.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 0;
+}
+
+/* Snippet Library & Assembly Workbench */
+.assembly-tray {
+  border-color: var(--line-strong);
+  background: var(--surface-1);
+  padding: 12px 13px;
+}
+
+.assembly-tray.active {
+  border-color: rgba(168, 199, 250, 0.42);
+  background: #141b28;
+}
+
+.assembly-tray > .row > svg {
+  color: var(--primary);
+}
+
+.assembly-order {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.assembly-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 6px 5px 8px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid rgba(168, 199, 250, 0.22);
+  font-size: 12px;
+}
+
+.assembly-chip.negative {
+  border-color: rgba(242, 139, 130, 0.3);
+  background: rgba(60, 25, 24, 0.45);
+}
+
+.assembly-chip .icon {
+  padding: 3px;
+}
+
+.assembly-index {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background: var(--primary-tonal);
+  color: var(--on-primary-tonal);
+  flex: none;
+}
+
+.assembly-chip.negative .assembly-index {
+  background: var(--coral-tonal);
+  color: var(--coral);
+}
+
+.assembly-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.assembly-label b {
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.assembly-chip.negative .assembly-label b {
+  color: var(--coral);
+}
+
+.assembly-preview-block {
+  margin: 8px 0 6px;
+}
+
+.assembly-preview-block > small {
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+
+.negative-preview {
+  border-color: rgba(242, 139, 130, 0.28);
+}
+
+.pill-tab.neg-pill.on,
+.pill-tab.neg-pill.on:hover:not(:disabled) {
+  background: var(--coral-tonal);
+  border-color: rgba(242, 139, 130, 0.45);
+  color: var(--coral);
+}
+
+.snippet-card {
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+  padding: 12px 13px;
+}
+
+.snippet-card:hover {
+  border-color: var(--line-strong);
+}
+
+.snippet-card.picked {
+  border-color: rgba(168, 199, 250, 0.5);
+  background: #151d2b;
+}
+
+.snippet-card.picked.negative {
+  border-color: rgba(242, 139, 130, 0.48);
+  background: #221619;
+}
+
+.snippet-pick {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 9px;
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+  background: var(--surface-2);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+.snippet-pick.on,
+.snippet-pick.on:hover:not(:disabled) {
+  background: var(--primary);
+  color: var(--on-primary);
+  border-color: transparent;
+}
+
+.snippet-pick.on.negative,
+.snippet-pick.on.negative:hover:not(:disabled) {
+  background: var(--coral);
+  color: #3d0f0d;
+  border-color: transparent;
+}
+
+.snippet-click-area {
+  cursor: pointer;
+}
+
+.snippet-target-row {
+  margin-top: 10px;
+}
+
+.snippet-target-row > small {
+  margin-bottom: 6px;
+}
+
+.chip.on.negative-chip,
+.chip.on.negative-chip:hover:not(:disabled) {
+  background: var(--coral-tonal);
+  border-color: rgba(242, 139, 130, 0.55);
+  color: var(--coral);
+}
+
+.cat-manager > .row > svg {
+  color: var(--primary);
+}
+
+.cat-add-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px auto;
+  gap: 6px;
+  margin-top: 8px;
+  align-items: center;
+}
+
+.cat-add-row input,
+.cat-add-row select {
+  margin: 0;
+  height: 33px;
+  padding: 5px 8px;
+}
+
+.cat-add-row button {
+  height: 33px;
+  padding: 0 12px;
+}
+
+.cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.cat-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 12.5px;
+}
+
+.cat-item input {
+  margin: 0;
+  height: 28px;
+  padding: 4px 8px;
 }
 
 .sub-nav button {

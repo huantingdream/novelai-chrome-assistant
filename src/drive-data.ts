@@ -1,11 +1,22 @@
 import { DriveClient, validId } from "./drive.ts";
 import { Pause, Temporary } from "./dav.ts";
 import { pack, type Pack } from "./merge.ts";
-import { snapshot, blank } from "./model.ts";
+import { snapshot, blank, type Snippet } from "./model.ts";
+import { sanitizeSnippet } from "./snippets.ts";
 import type { User } from "./db.ts";
 import type { Entry } from "./usage.ts";
 import { limit } from "./transfer.ts";
 export type Scope = { config: boolean; stats: boolean };
+export function redactSnippet(s: Snippet): Snippet {
+  return s.deleted
+    ? sanitizeSnippet({
+        ...s,
+        name: "已删除",
+        category: "已删除",
+        content: "",
+      })
+    : sanitizeSnippet(s);
+}
 export function syncData(user: User, entries: Entry[], scope: Scope) {
   const out: Pack = { owner: user.owner, schema: 1 };
   if (scope.config) {
@@ -23,6 +34,7 @@ export function syncData(user: User, entries: Entry[], scope: Scope) {
           })
         : snapshot(p),
     );
+    if (user.snippets?.length) out.snippets = user.snippets.map(redactSnippet);
   }
   if (scope.stats) out.events = entries;
   const raw = JSON.stringify(pack.parse(out));

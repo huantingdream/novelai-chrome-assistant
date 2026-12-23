@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarize, alerts } from "../src/usage.ts";
+import { summarize, alerts, TRIAL_ALERT } from "../src/usage.ts";
 import { defaults } from "../src/model.ts";
 test("one estimate per batch, timezone boundaries, duplicates and unknown cost", () => {
   const t = Date.parse("2026-01-31T16:30:00Z");
@@ -23,4 +23,21 @@ test("threshold values and freshness", () => {
   assert.equal(alerts(m, p, now).length, 3);
   assert.equal(alerts({}, p, now).length, 0);
   assert.equal(alerts(m, p, now + 86400e3).length, 0);
+});
+test("per-account muteTrialAlert suppresses trial warning without affecting other alerts or accounts", () => {
+  const now = Date.now();
+  const trialLow = {
+    at: now,
+    tier: "Paper" as const,
+    trial: 1,
+    trialLimit: 30,
+  };
+  const otherAccount = defaults();
+  assert.deepEqual(alerts(trialLow, otherAccount, now), [TRIAL_ALERT]);
+  const mutedAccount = { ...defaults(), muteTrialAlert: true };
+  assert.deepEqual(alerts(trialLow, mutedAccount, now), []);
+  assert.deepEqual(alerts({ ...trialLow, trial: 0 }, mutedAccount, now), []);
+  // Paid account alerts remain active even if muteTrialAlert is set
+  const paidLow = { at: now, tier: "Opus" as const, total: 10, percent: 5 };
+  assert.equal(alerts(paidLow, mutedAccount, now).length, 2);
 });

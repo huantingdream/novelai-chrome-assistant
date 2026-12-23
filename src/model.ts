@@ -88,6 +88,27 @@ export const preset = z.object({
   updatedAt: z.number().int().positive().optional(),
 });
 export type Preset = z.infer<typeof preset>;
+export const snippetTarget = z.enum(["positive", "negative"]);
+export type SnippetTarget = z.infer<typeof snippetTarget>;
+const categoryName = z.string().trim().min(1).max(40);
+export const snippetCategory = z.object({
+  name: categoryName,
+  target: snippetTarget,
+});
+export type SnippetCategory = z.infer<typeof snippetCategory>;
+export const snippet = z.object({
+  id: z.uuid(),
+  name,
+  category: categoryName,
+  target: snippetTarget,
+  content: text,
+  rev: z.uuid(),
+  history: z.uuid().array().max(2048),
+  deleted: z.boolean().optional(),
+  createdAt: z.number().int().positive().optional(),
+  updatedAt: z.number().int().positive().optional(),
+});
+export type Snippet = z.infer<typeof snippet>;
 const rule = z.enum(["auto", "ask"]);
 export const prefs = z.object({
   archive,
@@ -99,6 +120,7 @@ export const prefs = z.object({
     offline: rule,
   }),
   notify: z.boolean(),
+  muteTrialAlert: z.boolean().optional(),
   anlas: z.number().int().nonnegative(),
   usage: z.number().min(0).max(100),
   days: z.number().int().min(0).max(365),
@@ -113,6 +135,7 @@ export const prefs = z.object({
         return false;
       }
     }),
+  snippetCategories: snippetCategory.array().max(64).optional(),
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
 });

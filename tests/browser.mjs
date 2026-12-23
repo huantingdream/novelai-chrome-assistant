@@ -762,8 +762,121 @@ try {
     });
     await pollState((d) => d.meter.trial === 2);
     assert.equal((await prompt.innerText()).trim(), "keep this draft");
+    // Drop trial to 1/30 so alert fires, then permanently mute for this account
+    await page.evaluate(() => {
+      document.getElementById("trial").textContent =
+        "Free Trial 1/30 image generations remaining.";
+    });
+    await pollState(
+      (d) => d.meter.trial === 1 && d.alerts.includes("试用图片次数不足"),
+    );
+    await panel.bringToFront();
+    await panel.getByRole("button", { name: "不再提醒" }).click();
+    await pollState(
+      (d) => d.settings.muteTrialAlert === true && !d.alerts.length,
+    );
+    await page.bringToFront();
+    await page.evaluate(() => {
+      document.getElementById("trial").textContent =
+        "Free Trial 0/30 image generations remaining.";
+    });
+    await pollState((d) => d.meter.trial === 0);
+    assert.deepEqual((await state()).alerts, []);
     console.log(
-      "visible trial 3/30 -> 2/30, draft and page survive reconnect OK",
+      "visible trial 3/30 -> 2/30 -> 1/30 -> 0/30, per-account trial alert mute OK",
+    );
+    // Modular prompt snippet library & free multi-select assembly E2E
+    await panel.bringToFront();
+    await press("预设");
+    await panel.getByRole("button", { name: "词块拼装" }).click();
+    const createSnippet = async (
+      name,
+      category,
+      content,
+      isNegative = false,
+    ) => {
+      await press("新建词块");
+      await panel.getByLabel("词块名称").fill(name);
+      await panel.getByLabel("所属分类").selectOption(category);
+      if (isNegative)
+        await panel
+          .getByRole("button", { name: "反向提示词（负面词）" })
+          .click();
+      await panel.getByLabel("词块提示词内容").fill(content);
+      await press("保存词块");
+      await panel
+        .getByRole("status")
+        .filter({ hasText: "词块已保存" })
+        .waitFor();
+    };
+    await createSnippet("淡彩水彩", "画风", "watercolor, soft lighting");
+    await createSnippet("俯视镜头", "视角", "from above, dynamic angle");
+    await createSnippet("银发", "外貌", "silver hair");
+    await createSnippet("红瞳", "外貌", "red eyes");
+    await createSnippet("基础去畸形", "反向词", "lowres, bad hands", true);
+    assert.equal((await state()).snippets.length, 5);
+    // Pick multiple snippets (including 2 in same category '外貌') and assemble
+    for (const label of [
+      "淡彩水彩",
+      "俯视镜头",
+      "银发",
+      "红瞳",
+      "基础去畸形",
+    ]) {
+      await panel.getByRole("button", { name: "加入拼装 " + label }).click();
+    }
+    assert.equal(
+      (await panel.getByLabel("正向拼接预览").innerText()).trim(),
+      "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+    );
+    assert.equal(
+      (await panel.getByLabel("反向拼接预览").innerText()).trim(),
+      "lowres, bad hands",
+    );
+    // Append preserves existing draft on page
+    await press("追加到页面");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已追加拼装结果到生图页" })
+      .waitFor();
+    assert.equal(
+      (await prompt.innerText()).trim(),
+      "keep this draft, watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+    );
+    const neg = page
+      .locator(".prompt-input-box-undesired-content .ProseMirror:visible")
+      .first();
+    assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
+    // Replace only positive when negative is deselected, keeping page negative intact
+    await panel.getByRole("button", { name: "移出 基础去畸形" }).click();
+    await press("覆盖填入");
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已覆盖填入生图页对应栏位" })
+      .waitFor();
+    assert.equal(
+      (await prompt.innerText()).trim(),
+      "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+    );
+    assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
+    // Restore original draft before subsequent reconnect check
+    await page.bringToFront();
+    await prompt.fill("keep this draft");
+    await panel.bringToFront();
+    // Save assembly as a full preset
+    await press("存为整套预设");
+    assert.equal(
+      await panel.getByLabel("画风", { exact: true }).inputValue(),
+      "watercolor, soft lighting",
+    );
+    assert.equal(
+      await panel.getByLabel("主体提示词", { exact: true }).inputValue(),
+      "from above, dynamic angle, silver hair, red eyes",
+    );
+    await press("取消编辑");
+    await press("用量");
+    console.log(
+      "modular prompt snippets, multi-select assembly and preset conversion OK",
     );
     // A fresh site page can identify the signed-in account without replacing
     // an editor that was already open when the extension was installed.
@@ -785,11 +898,13 @@ try {
     await panel.evaluate(() => chrome.storage.session.clear());
     await panel.bringToFront();
     await press("核对账号 · 不刷新当前页");
-    const probeStatus = panel.getByRole("status");
+    const probeStatus = panel
+      .getByRole("status")
+      .filter({ hasText: /已核对当前账号/ });
     await probeStatus.waitFor({ timeout: 26000 });
     assert.match(await probeStatus.innerText(), /已核对当前账号/);
     assert.equal((await state()).owner, u.owner);
-    assert.equal((await state()).meter.trial, 2);
+    assert.equal((await state()).meter.trial, 0);
     assert.equal((await prompt.innerText()).trim(), "keep this draft");
     assert.equal(
       ctx.pages().filter((p) => p.url() === "https://novelai.net/image").length,
@@ -936,7 +1051,15 @@ try {
       "unconfigured local target skipped cleanly and legacy bogus local job auto-cleaned OK",
     );
     if (fixture)
-      await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {
+      await verifyDav(
+        fixture,
+        page,
+        panel,
+        await state(),
+        png,
+        path,
+        dataURL,
+        async () => {
         await ctx.close();
         ctx = await launch();
         const page = ctx.pages()[0] || (await ctx.newPage());

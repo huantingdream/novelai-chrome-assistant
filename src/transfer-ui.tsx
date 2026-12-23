@@ -117,8 +117,10 @@ function ImportPreview({
   close,
 }: { data: Backup; close: () => void } & Props) {
   const foreign = data.owner !== state.owner;
+  const snippetCount = data.snippets?.length ?? 0;
   const [options, set] = useState<Choices>({
     presets: data.items.length > 0,
+    snippets: snippetCount > 0,
     settings: !!data.settings && !state.settings.history.length,
     stats: !foreign && data.events.length > 0,
     selected: false,
@@ -130,15 +132,18 @@ function ImportPreview({
   const overlap = data.items.filter((p) => ids.has(p.id) || names.has(p.name));
   const canApply =
     (!foreign || options.foreign) &&
-    (options.presets || options.settings || options.stats);
+    (options.presets ||
+      !!options.snippets ||
+      options.settings ||
+      options.stats);
   const toggle = (
-    k: "presets" | "settings" | "stats" | "selected" | "foreign",
+    k: "presets" | "snippets" | "settings" | "stats" | "selected" | "foreign",
     label: string,
   ) => (
     <label className="row">
       <input
         type="checkbox"
-        checked={options[k]}
+        checked={!!options[k]}
         onChange={(e) => set({ ...options, [k]: e.target.checked })}
       />
       {label}
@@ -154,21 +159,27 @@ function ImportPreview({
         {data.createdAt
           ? new Date(data.createdAt).toLocaleString()
           : "同步快照"}{" "}
-        · {data.items.length} 套预设 · {data.events.length} 批统计
+        · {data.items.length} 套预设
+        {snippetCount > 0 ? ` · ${snippetCount} 个词块` : ""} ·{" "}
+        {data.events.length} 批统计
       </small>
       {!!data.items.length && toggle("presets", "导入全部预设及各自的归档规则")}
-      {options.presets && (
+      {snippetCount > 0 &&
+        toggle("snippets", `导入全部 ${snippetCount} 个词块`)}
+      {(options.presets || options.snippets) && (
         <>
-          <details>
-            <summary>查看预设名称 · {overlap.length} 套同名或已有</summary>
-            <div className="restore-names">
-              {data.items.map((p) => (
-                <small key={p.id}>{p.name}</small>
-              ))}
-            </div>
-          </details>
+          {options.presets && (
+            <details>
+              <summary>查看预设名称 · {overlap.length} 套同名或已有</summary>
+              <div className="restore-names">
+                {data.items.map((p) => (
+                  <small key={p.id}>{p.name}</small>
+                ))}
+              </div>
+            </details>
+          )}
           <label>
-            同名或同一预设处理
+            同名或同项处理
             <select
               value={options.strategy}
               onChange={(e) =>
@@ -183,7 +194,9 @@ function ImportPreview({
               <option value="replace">使用备份更新冲突项</option>
             </select>
           </label>
-          {data.selected && toggle("selected", "恢复备份中选中的预设")}
+          {options.presets &&
+            data.selected &&
+            toggle("selected", "恢复备份中选中的预设")}
         </>
       )}
       {data.settings && toggle("settings", "采用备份的全局偏好及归档规则")}
@@ -246,9 +259,14 @@ export function Transfer({ state, run }: Props) {
         </span>
         <div className="grow">
           <h3>本地备份与迁移</h3>
-          <small>打包预设、全局偏好与生图统计为单个 JSON 文件</small>
+          <small>打包预设、词块、全局偏好与生图统计为单个 JSON 文件</small>
         </div>
-        <span className="tag-pill">{state.items.length} 套</span>
+        <span className="tag-pill">
+          {state.items.length} 套
+          {(state.snippets?.length ?? 0) > 0
+            ? ` · ${state.snippets!.length} 块`
+            : ""}
+        </span>
       </div>
       <div className="row transfer-buttons">
         <button className="primary" onClick={exportAll}>

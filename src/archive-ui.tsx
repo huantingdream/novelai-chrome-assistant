@@ -568,6 +568,19 @@ export function LocalSettings({ state, run }: Props) {
                 系统通知
               </label>
             </div>
+            <label className="row" style={{ marginTop: 10, marginBottom: 0 }}>
+              <input
+                type="checkbox"
+                checked={!!s.muteTrialAlert}
+                onChange={(e) => {
+                  const next = { ...s };
+                  if (e.target.checked) next.muteTrialAlert = true;
+                  else delete next.muteTrialAlert;
+                  set(next);
+                }}
+              />
+              关闭本账号的试用次数不足提醒（不再显示）
+            </label>
           </section>
           <section>
             <h3>冲突与异常处理</h3>

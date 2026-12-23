@@ -145,8 +145,13 @@ export function Conflicts({ state, run }: Props) {
   return (
     <>
       {(state.conflicts || []).map((v: Version) => {
-        const local =
-          "id" in v ? state.items.find((x) => x.id === v.id) : state.settings;
+        const isSnippet = "content" in v;
+        const isPreset = "values" in v;
+        const local = isSnippet
+          ? (state.snippets ?? []).find((x) => x.id === v.id)
+          : isPreset
+            ? state.items.find((x) => x.id === v.id)
+            : state.settings;
         const show = (v?: Version) =>
           !v || ("deleted" in v && v.deleted)
             ? "已删除"
@@ -159,7 +164,10 @@ export function Conflicts({ state, run }: Props) {
         return (
           <section key={v.rev}>
             <div className="row">
-              <b>版本冲突 · {"name" in v ? v.name : "偏好设置"}</b>
+              <b>
+                版本冲突 ·{" "}
+                {isSnippet ? `词块 ${v.name}` : isPreset ? v.name : "偏好设置"}
+              </b>
               <span className="spacer" />
               <span className="tag-pill amber">待选择</span>
             </div>

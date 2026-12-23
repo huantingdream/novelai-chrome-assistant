@@ -8,7 +8,8 @@ import {
   type Version,
   type Pack,
 } from "./merge.ts";
-import type { Entry } from "./usage.ts";
+import { redactSnippet } from "./drive-data.ts";
+import { alerts, type Entry } from "./usage.ts";
 export async function resolveConflict(
   owner: string,
   id: string,
@@ -42,6 +43,7 @@ export async function receive(
       conflict = merge(u, remote);
       if (!u.items.some((x) => x.id === u.selected && !x.deleted))
         u.selected = "";
+      u.alerts = alerts(u.meter, u.settings);
     });
     for (const v of conflict) await put("conflicts", owner + "/" + v.rev, v);
   }
@@ -77,6 +79,7 @@ async function replicate(owner: string) {
   const data: Pack = { schema: 1, owner };
   if (l.config) {
     data.items = u.items;
+    if (u.snippets?.length) data.snippets = u.snippets.map(redactSnippet);
     data.settings = u.settings;
   }
   if (l.stats) data.events = await all<Entry>("events", owner);

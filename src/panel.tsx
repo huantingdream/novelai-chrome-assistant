@@ -1,4 +1,5 @@
 import { PromptTools } from "./prompt-ui.tsx";
+import { SnippetWorkbench } from "./snippets-ui.tsx";
 import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
 import { LocalSettings, Tasks } from "./archive-ui.tsx";
@@ -11,6 +12,7 @@ import {
   Cloud,
   BarChart3,
   Layers,
+  Blocks,
   Settings2,
   ChevronRight,
   Pencil,
@@ -561,6 +563,7 @@ function App() {
     [editing, setEdit] = useState<Draft>(),
     [toast, show] = useState(""),
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
+    [presetView, setPresetView] = useState<"presets" | "snippets">("presets"),
     [query, setQuery] = useState(""),
     [busy, setBusy] = useState(false);
   const refresh = async () => setState(await api("state"));
@@ -701,189 +704,245 @@ function App() {
             </nav>
             {tab === 0 && (
               <>
-                <div className="row title-bar">
-                  <h2>
-                    我的预设 <em>{items.length}</em>
-                  </h2>
-                  <span className="spacer" />
+                <div
+                  className="sub-nav cols-2"
+                  role="tablist"
+                  aria-label="预设模式"
+                >
                   <button
-                    className="icon"
-                    title="新建空白预设"
-                    onClick={() => setEdit(fresh())}
+                    aria-label="整套预设"
+                    aria-pressed={presetView === "presets"}
+                    className={presetView === "presets" ? "on" : ""}
+                    onClick={() => setPresetView("presets")}
                   >
-                    <Plus />
+                    <Layers />
+                    整套预设 ({items.length})
                   </button>
                   <button
-                    className="primary"
-                    onClick={() =>
-                      run(async () => {
-                        setEdit({
-                          ...fromPage(await page<Fields>("read", { owner })),
-                          imported: true,
-                        });
-                      })
-                    }
+                    aria-label="词块拼装"
+                    aria-pressed={presetView === "snippets"}
+                    className={presetView === "snippets" ? "on" : ""}
+                    onClick={() => setPresetView("snippets")}
                   >
-                    <ArrowDownToLine />
-                    从页面保存
+                    <Blocks />
+                    词块拼装 ({state.snippets?.length ?? 0})
                   </button>
                 </div>
-                {items.length >= 3 && (
-                  <div className="search-box">
-                    <Search />
-                    <input
-                      aria-label="搜索预设"
-                      placeholder="搜索预设名称或提示词…"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                    />
-                    {query && (
+                {presetView === "snippets" ? (
+                  <SnippetWorkbench
+                    state={state}
+                    run={run}
+                    onCreatePreset={(draft) => {
+                      setPresetView("presets");
+                      setEdit(draft);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <div className="row title-bar">
+                      <h2>
+                        我的预设 <em>{items.length}</em>
+                      </h2>
+                      <span className="spacer" />
                       <button
                         className="icon"
-                        aria-label="清空搜索"
-                        onClick={() => setQuery("")}
+                        title="新建空白预设"
+                        onClick={() => setEdit(fresh())}
                       >
-                        <X />
+                        <Plus />
                       </button>
-                    )}
-                  </div>
-                )}
-                {!items.length && (
-                  <section className="empty">
-                    <div className="orb">
-                      <Sparkles />
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          run(async () => {
+                            setEdit({
+                              ...fromPage(
+                                await page<Fields>("read", { owner }),
+                              ),
+                              imported: true,
+                            });
+                          })
+                        }
+                      >
+                        <ArrowDownToLine />
+                        从页面保存
+                      </button>
                     </div>
-                    <h2>留住常用的画风与参数</h2>
-                    <p>
-                      在生图页调好提示词与参数后点击「从页面保存」，自动拆分画风、主体与质量词。
-                    </p>
-                    <button onClick={() => setEdit(fresh(blank()))}>
-                      <Plus />
-                      新建空白预设
-                    </button>
-                  </section>
-                )}
-                {!!items.length && !visibleItems.length && (
-                  <section className="empty">
-                    <p>未找到匹配「{query}」的预设</p>
-                    <button onClick={() => setQuery("")}>显示全部预设</button>
-                  </section>
-                )}
-                {visibleItems.map((p, i) => {
-                  const isSelected = selected === p.id;
-                  return (
-                    <section
-                      className={"preset" + (isSelected ? " selected" : "")}
-                      key={p.id}
-                    >
-                      <div className="row">
-                        <span className={"badge b" + (i % 3)}>
-                          <SlidersHorizontal />
-                        </span>
-                        <div className="grow">
-                          <strong>{p.name}</strong>
-                          <div className="preset-meta">
-                            {isSelected && (
-                              <span className="tag-pill mint">已启用</span>
-                            )}
-                            <span className="tag-pill">{modes[p.mode]}</span>
-                            <span className="tag-pill">
-                              {p.apply.length} 项
-                            </span>
-                            {p.archive && (
-                              <span className="tag-pill blue">独立归档</span>
-                            )}
-                            {p.updatedAt && (
-                              <span className="tag-pill" title={lifetime(p)}>
-                                {stamp(p.updatedAt)}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                        <div className="preset-actions">
+                    {items.length >= 3 && (
+                      <div className="search-box">
+                        <Search />
+                        <input
+                          aria-label="搜索预设"
+                          placeholder="搜索预设名称或提示词…"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                        />
+                        {query && (
                           <button
                             className="icon"
-                            title="编辑"
-                            onClick={() => setEdit(p)}
+                            aria-label="清空搜索"
+                            onClick={() => setQuery("")}
                           >
-                            <Pencil />
-                          </button>
-                          <button
-                            className="icon"
-                            title="复制"
-                            onClick={() =>
-                              setEdit({
-                                ...p,
-                                id: uid(),
-                                rev: uid(),
-                                history: [],
-                                createdAt: undefined,
-                                updatedAt: undefined,
-                                name: p.name + " 副本",
-                              })
-                            }
-                          >
-                            <Copy />
-                          </button>
-                          <button
-                            className="icon danger"
-                            title="删除"
-                            onClick={() => {
-                              if (confirm("删除「" + p.name + "」？"))
-                                run(async () => {
-                                  await api("save", {
-                                    owner,
-                                    p: { ...p, deleted: true },
-                                  });
-                                });
-                            }}
-                          >
-                            <Trash2 />
-                          </button>
-                        </div>
-                      </div>
-                      <div className="preset-snippet">
-                        {[p.values.style, p.values.prompt, p.values.quality]
-                          .filter(Boolean)
-                          .join(", ") ||
-                          p.apply.map((k) => labels[k]).join(" · ")}
-                      </div>
-                      <div className="row">
-                        <small>
-                          {p.archive ? "保存至独立目标" : "跟随全局归档规则"}
-                        </small>
-                        <span className="spacer" />
-                        {isSelected && (
-                          <button className="link" onClick={() => apply(null)}>
-                            停用
+                            <X />
                           </button>
                         )}
-                        <button
-                          className={isSelected ? "primary" : "tonal"}
-                          onClick={() => apply(p)}
+                      </div>
+                    )}
+                    {!items.length && (
+                      <section className="empty">
+                        <div className="orb">
+                          <Sparkles />
+                        </div>
+                        <h2>留住常用的画风与参数</h2>
+                        <p>
+                          在生图页调好提示词与参数后点击「从页面保存」，自动拆分画风、主体与质量词。
+                        </p>
+                        <button onClick={() => setEdit(fresh(blank()))}>
+                          <Plus />
+                          新建空白预设
+                        </button>
+                      </section>
+                    )}
+                    {!!items.length && !visibleItems.length && (
+                      <section className="empty">
+                        <p>未找到匹配「{query}」的预设</p>
+                        <button onClick={() => setQuery("")}>
+                          显示全部预设
+                        </button>
+                      </section>
+                    )}
+                    {visibleItems.map((p, i) => {
+                      const isSelected = selected === p.id;
+                      return (
+                        <section
+                          className={"preset" + (isSelected ? " selected" : "")}
+                          key={p.id}
                         >
-                          {isSelected ? "重新应用" : "应用"}
+                          <div className="row">
+                            <span className={"badge b" + (i % 3)}>
+                              <SlidersHorizontal />
+                            </span>
+                            <div className="grow">
+                              <strong>{p.name}</strong>
+                              <div className="preset-meta">
+                                {isSelected && (
+                                  <span className="tag-pill mint">已启用</span>
+                                )}
+                                <span className="tag-pill">
+                                  {modes[p.mode]}
+                                </span>
+                                <span className="tag-pill">
+                                  {p.apply.length} 项
+                                </span>
+                                {p.archive && (
+                                  <span className="tag-pill blue">
+                                    独立归档
+                                  </span>
+                                )}
+                                {p.updatedAt && (
+                                  <span
+                                    className="tag-pill"
+                                    title={lifetime(p)}
+                                  >
+                                    {stamp(p.updatedAt)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="preset-actions">
+                              <button
+                                className="icon"
+                                title="编辑"
+                                onClick={() => setEdit(p)}
+                              >
+                                <Pencil />
+                              </button>
+                              <button
+                                className="icon"
+                                title="复制"
+                                onClick={() =>
+                                  setEdit({
+                                    ...p,
+                                    id: uid(),
+                                    rev: uid(),
+                                    history: [],
+                                    createdAt: undefined,
+                                    updatedAt: undefined,
+                                    name: p.name + " 副本",
+                                  })
+                                }
+                              >
+                                <Copy />
+                              </button>
+                              <button
+                                className="icon danger"
+                                title="删除"
+                                onClick={() => {
+                                  if (confirm("删除「" + p.name + "」？"))
+                                    run(async () => {
+                                      await api("save", {
+                                        owner,
+                                        p: { ...p, deleted: true },
+                                      });
+                                    });
+                                }}
+                              >
+                                <Trash2 />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="preset-snippet">
+                            {[p.values.style, p.values.prompt, p.values.quality]
+                              .filter(Boolean)
+                              .join(", ") ||
+                              p.apply.map((k) => labels[k]).join(" · ")}
+                          </div>
+                          <div className="row">
+                            <small>
+                              {p.archive
+                                ? "保存至独立目标"
+                                : "跟随全局归档规则"}
+                            </small>
+                            <span className="spacer" />
+                            {isSelected && (
+                              <button
+                                className="link"
+                                onClick={() => apply(null)}
+                              >
+                                停用
+                              </button>
+                            )}
+                            <button
+                              className={isSelected ? "primary" : "tonal"}
+                              onClick={() => apply(p)}
+                            >
+                              {isSelected ? "重新应用" : "应用"}
+                              <ChevronRight />
+                            </button>
+                          </div>
+                          <FieldChoice
+                            key={p.rev}
+                            p={p}
+                            submit={(chosen) => apply(chosen, true)}
+                          />
+                        </section>
+                      );
+                    })}
+                    {state.settings.archive.dest.length > 0 &&
+                      !state.settings.archive.dest.some(
+                        (k) => readyTargets(state)[k],
+                      ) && (
+                        <button
+                          className="wide tonal"
+                          onClick={() => setTab(3)}
+                        >
+                          <Cloud />
+                          配置原图保存目录或连接网盘
                           <ChevronRight />
                         </button>
-                      </div>
-                      <FieldChoice
-                        key={p.rev}
-                        p={p}
-                        submit={(chosen) => apply(chosen, true)}
-                      />
-                    </section>
-                  );
-                })}
-                {state.settings.archive.dest.length > 0 &&
-                  !state.settings.archive.dest.some(
-                    (k) => readyTargets(state)[k],
-                  ) && (
-                    <button className="wide tonal" onClick={() => setTab(3)}>
-                      <Cloud />
-                      配置原图保存目录或连接网盘
-                      <ChevronRight />
-                    </button>
-                  )}
+                      )}
+                  </>
+                )}
                 <small className="foot">
                   {owner === "local"
                     ? "本机空间 · 打开已登录的 NovelAI 后自动识别账号"
@@ -893,7 +952,7 @@ function App() {
             )}
             {tab === 1 && (
               <>
-                <Usage state={state} />
+                <Usage state={state} run={run} />
                 <section>
                   <div className="section-head">
                     <h3>无刷新账号核对</h3>

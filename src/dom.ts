@@ -1,6 +1,7 @@
 import { parseTrial } from "./trial.ts";
 import { blank, labels, type Preset, type Fields, type Key } from "./model.ts";
 import { compose, type Last } from "./compose.ts";
+import { mergePromptText } from "./snippets.ts";
 const sleep = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const many = (s: string, root: ParentNode = document) =>
   Array.from(root.querySelectorAll<HTMLElement>(s));
@@ -470,5 +471,36 @@ export async function apply(p: Preset, ask = false) {
   }
   if (errors.size && ask)
     alert("以下项目未能应用，请检查页面：" + [...errors].join("、"));
+  return [...errors];
+}
+
+export async function applyPromptParts(parts: {
+  positive?: string;
+  negative?: string;
+  mode: "replace" | "append";
+}) {
+  const old = await capture(false);
+  const errors = new Set<string>();
+  const wantPos = parts.positive?.trim()
+    ? mergePromptText(old.prompt, parts.positive, parts.mode)
+    : undefined;
+  const wantNeg = parts.negative?.trim()
+    ? mergePromptText(old.negative, parts.negative, parts.mode)
+    : undefined;
+  if (wantPos !== undefined) {
+    if (write(base(), wantPos)) clearComposition();
+    else errors.add("正向词");
+  }
+  if (wantNeg !== undefined) {
+    if (!write(negative(), wantNeg)) errors.add(labels.negative);
+  }
+  if (wantPos !== undefined || wantNeg !== undefined) {
+    await sleep(100);
+    const read = await capture(false);
+    if (wantPos !== undefined && read.prompt.trim() !== wantPos.trim())
+      errors.add("正向词");
+    if (wantNeg !== undefined && read.negative.trim() !== wantNeg.trim())
+      errors.add(labels.negative);
+  }
   return [...errors];
 }

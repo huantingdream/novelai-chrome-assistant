@@ -6,6 +6,7 @@ import {
   quote,
   ready,
   apply,
+  applyPromptParts,
   capture,
   generate,
   clearComposition,
@@ -82,6 +83,21 @@ function install() {
         loaded = true;
         if (local) return set(local, f.prefs.policy.model === "ask");
         clearComposition();
+      }
+      if (m.op === "applySnippets") {
+        if (running) throw Error("请等待当前应用完成");
+        running = true;
+        try {
+          const errors = await applyPromptParts({
+            positive: typeof m.positive === "string" ? m.positive : "",
+            negative: typeof m.negative === "string" ? m.negative : "",
+            mode: m.mode === "replace" ? "replace" : "append",
+          });
+          if (errors.length) note("未应用：" + errors.join("、"));
+          return errors;
+        } finally {
+          running = false;
+        }
       }
     };
     handle().then(

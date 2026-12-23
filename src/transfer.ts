@@ -2,12 +2,15 @@ import { z } from "zod";
 import {
   preset,
   prefs,
+  snippet,
   snapshot,
   change,
   uid,
   type Preset,
   type Prefs,
+  type Snippet,
 } from "./model.ts";
+import { sanitizeSnippet } from "./snippets.ts";
 import { event, type Entry } from "./usage.ts";
 import { pack } from "./merge.ts";
 import type { User } from "./db.ts";
@@ -20,12 +23,14 @@ const format = z.object({
   owner: z.string().regex(/^(?:local|[a-f0-9]{32})$/),
   selected: z.union([z.literal(""), z.uuid()]),
   items: preset.array().max(5000),
+  snippets: snippet.array().max(5000).optional(),
   settings: prefs.optional(),
   events: event.array().max(150000),
 });
 export type Backup = z.infer<typeof format>;
 export const choices = z.object({
   presets: z.boolean(),
+  snippets: z.boolean().optional(),
   settings: z.boolean(),
   stats: z.boolean(),
   selected: z.boolean(),
@@ -39,6 +44,9 @@ function checkSize(text: string) {
     throw Error("数据超过 24 MB，无法使用此备份");
 }
 export function backup(u: User, events: Entry[], now = Date.now()) {
+  const activeSnippets = (u.snippets ?? [])
+    .filter((s) => !s.deleted)
+    .map(sanitizeSnippet);
   const data = format.parse({
     kind: "novelai-assistant",
     version: 1,
@@ -49,6 +57,7 @@ export function backup(u: User, events: Entry[], now = Date.now()) {
       : "",
     settings: u.settings,
     items: u.items.filter((p) => !p.deleted).map(snapshot),
+    ...(activeSnippets.length ? { snippets: activeSnippets } : {}),
     events,
   });
   const text = JSON.stringify(data);
@@ -62,7 +71,14 @@ export function readBackup(text: string): Backup {
     let data: Backup;
     if (raw && !("kind" in raw) && raw.schema === 1) {
       const remote = pack.parse(raw);
-      if (!remote.items && !remote.settings && !remote.events) throw Error();
+      if (
+        !remote.items &&
+        !remote.snippets &&
+        !remote.settings &&
+        !remote.events
+      )
+        throw Error();
+      const activeSnippets = remote.snippets?.filter((s) => !s.deleted);
       data = format.parse({
         ...remote,
         kind: "novelai-assistant",
@@ -70,6 +86,7 @@ export function readBackup(text: string): Backup {
         createdAt: 0,
         selected: "",
         items: remote.items?.filter((p) => !p.deleted) ?? [],
+        ...(activeSnippets?.length ? { snippets: activeSnippets } : {}),
         events: remote.events ?? [],
       });
     } else data = format.parse(raw);
@@ -78,7 +95,14 @@ export function readBackup(text: string): Backup {
       data.items.some((p) => p.deleted)
     )
       throw Error();
+    if (
+      data.snippets &&
+      (new Set(data.snippets.map((s) => s.id)).size !== data.snippets.length ||
+        data.snippets.some((s) => s.deleted))
+    )
+      throw Error();
     data.items = data.items.map(snapshot);
+    if (data.snippets) data.snippets = data.snippets.map(sanitizeSnippet);
     return data;
   } catch {
     throw Error(
@@ -86,16 +110,26 @@ export function readBackup(text: string): Backup {
     );
   }
 }
-function sameVersion<T extends Preset | Prefs>(current: T, incoming: T) {
+function sameVersion<T extends Preset | Prefs | Snippet>(
+  current: T,
+  incoming: T,
+) {
   const omit = (v: T) =>
     JSON.stringify({
-      ...("id" in v ? snapshot(v) : prefs.parse(v)),
+      ...("content" in v
+        ? sanitizeSnippet(v)
+        : "values" in v
+          ? snapshot(v)
+          : prefs.parse(v)),
       history: undefined,
       rev: undefined,
     });
   return omit(current) === omit(incoming);
 }
-function takeVersion<T extends Preset | Prefs>(current: T, other: T): T {
+function takeVersion<T extends Preset | Prefs | Snippet>(
+  current: T,
+  other: T,
+): T {
   if (other.rev !== current.rev && other.history.includes(current.rev))
     return other;
   return change({
@@ -106,11 +140,14 @@ function takeVersion<T extends Preset | Prefs>(current: T, other: T): T {
 }
 const label = (name: string, n: number) =>
   name.slice(0, 100) + " · 导入副本" + (n > 1 ? " " + n : "");
+const snippetKey = (s: Pick<Snippet, "category" | "name">) =>
+  s.category + "\0" + s.name;
 export function prepareImport(local: User, data: Backup, choice: Choices) {
   const foreign = data.owner !== local.owner;
+  const wantSnippets = choice.snippets ?? choice.presets;
   if (foreign && !choice.foreign) throw Error("请先确认跨账号导入");
   if (foreign && choice.stats) throw Error("不同账号的生图统计不能混合");
-  if (!choice.presets && !choice.stats && !choice.settings)
+  if (!choice.presets && !wantSnippets && !choice.stats && !choice.settings)
     throw Error("请选择要导入的数据");
   const incoming = choice.presets ? data.items : [];
   const items = local.items.slice();
@@ -183,6 +220,87 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
     added++;
   }
   if (items.length > 5000) throw Error("合并后预设数超过 5000，请先精简备份");
+
+  const incomingSnippets = wantSnippets ? (data.snippets ?? []) : [];
+  const snippets = (local.snippets ?? []).slice();
+  const sById = new Map(snippets.map((x, i) => [x.id, i]));
+  const sSourceIds = new Set(incomingSnippets.map((s) => s.id));
+  const sByName = new Map(
+    snippets.flatMap((x, i) =>
+      x.deleted || sSourceIds.has(x.id) ? [] : [[snippetKey(x), i] as const],
+    ),
+  );
+  const sUsedNames = new Map(
+    snippets.flatMap((x, i) =>
+      x.deleted ? [] : [[snippetKey(x), i] as const],
+    ),
+  );
+  let snippetAdded = 0,
+    snippetUpdated = 0,
+    snippetCopied = 0,
+    snippetSkipped = 0;
+  for (const x of incomingSnippets) {
+    const key = snippetKey(x);
+    const old = sById.get(x.id) ?? sByName.get(key);
+    sByName.delete(key);
+    const existing = old === undefined ? undefined : snippets[old];
+    let next = x;
+    if (existing && old !== undefined) {
+      if (
+        !existing.deleted &&
+        sameVersion(existing, { ...x, id: existing.id })
+      ) {
+        snippetSkipped++;
+        continue;
+      }
+      if (choice.strategy === "keep") {
+        snippetSkipped++;
+        continue;
+      }
+      if (choice.strategy === "replace") {
+        snippets[old] = takeVersion(existing, { ...x, id: existing.id });
+        snippetUpdated++;
+        continue;
+      }
+      let n = 1;
+      let duplicate = false;
+      while (
+        sUsedNames.has(
+          snippetKey({ category: x.category, name: label(x.name, n) }),
+        )
+      ) {
+        const copy =
+          snippets[
+            sUsedNames.get(
+              snippetKey({ category: x.category, name: label(x.name, n) }),
+            )!
+          ];
+        if (sameVersion(copy, { ...x, id: copy.id, name: copy.name })) {
+          duplicate = true;
+          break;
+        }
+        n++;
+      }
+      if (duplicate) {
+        snippetSkipped++;
+        continue;
+      }
+      next = {
+        ...x,
+        id: uid(),
+        name: label(x.name, n),
+        rev: uid(),
+        history: [],
+      };
+      snippetCopied++;
+    }
+    sUsedNames.set(snippetKey(next), snippets.length);
+    snippets.push(next);
+    snippetAdded++;
+  }
+  if (snippets.length > 5000)
+    throw Error("合并后词块数超过 5000，请先精简备份");
+
   let settings = local.settings;
   if (
     choice.settings &&
@@ -198,10 +316,20 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
       ? (current.get(data.selected) ?? local.selected)
       : local.selected;
   return {
-    next: { ...local, items, settings, selected },
+    next: {
+      ...local,
+      items,
+      ...(snippets.length || local.snippets ? { snippets } : {}),
+      settings,
+      selected,
+    },
     added,
     copied,
     updated,
     skipped,
+    snippetAdded,
+    snippetCopied,
+    snippetUpdated,
+    snippetSkipped,
   };
 }

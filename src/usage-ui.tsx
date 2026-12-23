@@ -1,10 +1,12 @@
-import type { State } from "./client.ts";
-import { BarChart3, Activity, Bell } from "lucide-react";
+import { api, type State } from "./client.ts";
+import type { Run } from "./panel.tsx";
+import { TRIAL_ALERT } from "./usage.ts";
+import { BarChart3, Activity, Bell, BellOff } from "lucide-react";
 
 const number = (value?: number) =>
   value === undefined ? "—" : value.toLocaleString("zh-CN");
 
-export function Usage({ state }: { state: State }) {
+export function Usage({ state, run }: { state: State; run: Run }) {
   const m = state.meter;
   const trial = m.tier === "Paper" && m.trialLimit !== undefined;
   return (
@@ -21,9 +23,26 @@ export function Usage({ state }: { state: State }) {
         </span>
       </div>
       {state.alerts.map((a) => (
-        <p className="warn" key={a}>
-          <Bell /> {a}
-        </p>
+        <div className="warn" key={a}>
+          <Bell />
+          <span className="grow">{a}</span>
+          {a === TRIAL_ALERT && (
+            <button
+              className="link warn-dismiss"
+              onClick={() =>
+                run(() =>
+                  api<string>("muteTrialAlert", {
+                    owner: state.owner,
+                    muted: true,
+                  }),
+                )
+              }
+            >
+              <BellOff />
+              不再提醒
+            </button>
+          )}
+        </div>
       ))}
       <section className="meter">
         <div className="row">

@@ -1,0 +1,932 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  Blocks,
+  Check,
+  ChevronLeft,
+  ClipboardCopy,
+  Copy,
+  FolderPlus,
+  Layers,
+  Pencil,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
+import { api, page, type State } from "./client.ts";
+import {
+  uid,
+  type Fields,
+  type Preset,
+  type Snippet,
+  type SnippetCategory,
+  type SnippetTarget,
+} from "./model.ts";
+import {
+  allCategories,
+  assembleSnippets,
+  BUILTIN_CATEGORY_NAMES,
+  defaultTargetForCategory,
+  freshSnippet,
+  presetFromAssembly,
+} from "./snippets.ts";
+import { lifetime, stamp } from "./time.ts";
+import type { Run } from "./panel.tsx";
+
+const NEW_CATEGORY_SENTINEL = "__new_category__";
+
+function loadSelection(owner: string): string[] {
+  try {
+    const raw = sessionStorage.getItem("nai-assembly:" + owner);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSelection(owner: string, ids: string[]) {
+  try {
+    sessionStorage.setItem("nai-assembly:" + owner, JSON.stringify(ids));
+  } catch {}
+}
+
+function SnippetEditor({
+  init,
+  categories,
+  customCategories,
+  owner,
+  close,
+  run,
+}: {
+  init: Snippet;
+  categories: SnippetCategory[];
+  customCategories: SnippetCategory[];
+  owner: string;
+  close: () => void;
+  run: Run;
+}) {
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+  const [s, set] = useState<Snippet>(init);
+  const [creatingCat, setCreatingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState("");
+
+  const handleCategorySelect = (value: string) => {
+    if (value === NEW_CATEGORY_SENTINEL) {
+      setCreatingCat(true);
+      setNewCatName("");
+      return;
+    }
+    setCreatingCat(false);
+    set({
+      ...s,
+      category: value,
+      target: defaultTargetForCategory(value, customCategories),
+    });
+  };
+
+  const readFromPage = (which: SnippetTarget) =>
+    run(async () => {
+      const f = await page<Fields>("read", { owner });
+      const text = which === "positive" ? f.prompt : f.negative;
+      if (!text.trim())
+        throw Error(
+          which === "positive" ? "当前页面正向词为空" : "当前页面反向词为空",
+        );
+      set((prev) => ({ ...prev, content: text, target: which }));
+      return which === "positive"
+        ? "已读取页面正向词，可删减保留需要的片段"
+        : "已读取页面反向词，可删减保留需要的片段";
+    });
+
+  return (
+    <>
+      <div className="row editor-bar">
+        <button className="icon" aria-label="返回词块库" onClick={close}>
+          <ChevronLeft />
+        </button>
+        <h2>{init.createdAt ? "编辑词块" : "新建词块"}</h2>
+        <span className="spacer" />
+        <button
+          className="primary"
+          onClick={() =>
+            run(async () => {
+              const finalCategory = creatingCat
+                ? newCatName.trim()
+                : s.category.trim();
+              if (!s.name.trim()) throw Error("请填写词块名称");
+              if (!finalCategory) throw Error("请选择或输入分类名称");
+              if (!s.content.trim()) throw Error("请填写提示词内容");
+              if (
+                creatingCat &&
+                !BUILTIN_CATEGORY_NAMES.has(finalCategory) &&
+                !customCategories.some((c) => c.name === finalCategory)
+              ) {
+                await api("saveSnippetCategories", {
+                  owner,
+                  categories: [
+                    ...customCategories,
+                    { name: finalCategory, target: s.target },
+                  ],
+                });
+              }
+              await api("saveSnippet", {
+                owner,
+                s: { ...s, category: finalCategory },
+              });
+              close();
+              return "词块已保存";
+            })
+          }
+        >
+          <Check />
+          保存词块
+        </button>
+      </div>
+
+      <section>
+        <div className="cols">
+          <label>
+            词块名称
+            <input
+              value={s.name}
+              maxLength={120}
+              placeholder="如 淡雅水彩 / 仰视广角"
+              onChange={(e) => set({ ...s, name: e.target.value })}
+            />
+          </label>
+          <label>
+            所属分类
+            <select
+              aria-label="所属分类"
+              value={creatingCat ? NEW_CATEGORY_SENTINEL : s.category}
+              onChange={(e) => handleCategorySelect(e.target.value)}
+            >
+              {categories.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {c.name}
+                </option>
+              ))}
+              <option value={NEW_CATEGORY_SENTINEL}>＋ 新建自定义分类…</option>
+            </select>
+          </label>
+        </div>
+
+        {creatingCat && (
+          <label>
+            新分类名称
+            <input
+              value={newCatName}
+              maxLength={40}
+              placeholder="如 光影 / 构图 / 表情"
+              onChange={(e) => setNewCatName(e.target.value)}
+            />
+          </label>
+        )}
+
+        <div className="snippet-target-row">
+          <small>拼装归属栏位</small>
+          <div className="row">
+            {(
+              [
+                ["positive", "正向提示词"],
+                ["negative", "反向提示词（负面词）"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={s.target === k}
+                className={
+                  "chip" +
+                  (s.target === k
+                    ? k === "negative"
+                      ? " on negative-chip"
+                      : " on"
+                    : "")
+                }
+                onClick={() => set({ ...s, target: k })}
+              >
+                {s.target === k && <Check />}
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {lifetime(init) && <small>{lifetime(init)}</small>}
+      </section>
+
+      <section>
+        <div className="row">
+          <h3>提示词片段</h3>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="link"
+            onClick={() => readFromPage("positive")}
+          >
+            <ArrowDownToLine />
+            读页面正向
+          </button>
+          <button
+            type="button"
+            className="link"
+            onClick={() => readFromPage("negative")}
+          >
+            <ArrowDownToLine />
+            读页面反向
+          </button>
+        </div>
+        <textarea
+          aria-label="词块提示词内容"
+          rows={5}
+          placeholder={
+            s.target === "negative"
+              ? "如 lowres, bad anatomy, bad hands, blurry"
+              : "如 watercolor (medium), soft lighting, painterly"
+          }
+          value={s.content}
+          onChange={(e) => set({ ...s, content: e.target.value })}
+        />
+        <small>支持权重括号与多标签逗号分隔，拼装时自动用逗号整齐衔接。</small>
+      </section>
+
+      <button className="wide" onClick={close}>
+        取消编辑
+      </button>
+    </>
+  );
+}
+
+function CategoryManager({
+  categories,
+  customCategories,
+  counts,
+  owner,
+  run,
+  close,
+}: {
+  categories: SnippetCategory[];
+  customCategories: SnippetCategory[];
+  counts: Map<string, number>;
+  owner: string;
+  run: Run;
+  close: () => void;
+}) {
+  const [name, setName] = useState("");
+  const [target, setTarget] = useState<SnippetTarget>("positive");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameTo, setRenameTo] = useState("");
+
+  const add = () =>
+    run(async () => {
+      const clean = name.trim();
+      if (!clean) throw Error("请输入分类名称");
+      if (categories.some((c) => c.name === clean)) throw Error("该分类已存在");
+      await api("saveSnippetCategories", {
+        owner,
+        categories: [...customCategories, { name: clean, target }],
+      });
+      setName("");
+      return "已添加分类「" + clean + "」";
+    });
+
+  const remove = (catName: string) =>
+    run(async () => {
+      if ((counts.get(catName) ?? 0) > 0)
+        throw Error("该分类下仍有词块，请先重命名或移走词块");
+      await api("saveSnippetCategories", {
+        owner,
+        categories: customCategories.filter((c) => c.name !== catName),
+      });
+      return "已删除分类「" + catName + "」";
+    });
+
+  const confirmRename = (from: string) =>
+    run(async () => {
+      const to = renameTo.trim();
+      if (!to) throw Error("请输入新的分类名称");
+      if (to === from) {
+        setRenaming(null);
+        return;
+      }
+      await api("renameSnippetCategory", { owner, from, to });
+      setRenaming(null);
+      return `已将分类「${from}」改名为「${to}」`;
+    });
+
+  const customList = categories.filter(
+    (c) => !BUILTIN_CATEGORY_NAMES.has(c.name),
+  );
+
+  return (
+    <section className="cat-manager">
+      <div className="row">
+        <FolderPlus />
+        <h3>分类管理</h3>
+        <span className="spacer" />
+        <button className="icon" aria-label="收起分类管理" onClick={close}>
+          <X />
+        </button>
+      </div>
+      <div className="cat-add-row">
+        <input
+          aria-label="新建分类名称"
+          maxLength={40}
+          placeholder="新分类名（如 光影、构图、角色）"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <select
+          aria-label="新分类默认栏位"
+          value={target}
+          onChange={(e) => setTarget(e.target.value as SnippetTarget)}
+        >
+          <option value="positive">正向</option>
+          <option value="negative">反向</option>
+        </select>
+        <button className="primary" onClick={add}>
+          添加
+        </button>
+      </div>
+      {customList.length > 0 ? (
+        <div className="cat-list">
+          {customList.map((c) => {
+            const count = counts.get(c.name) ?? 0;
+            return (
+              <div className="cat-item" key={c.name}>
+                {renaming === c.name ? (
+                  <div className="row grow">
+                    <input
+                      aria-label="重命名分类"
+                      value={renameTo}
+                      maxLength={40}
+                      onChange={(e) => setRenameTo(e.target.value)}
+                    />
+                    <button
+                      className="primary"
+                      onClick={() => confirmRename(c.name)}
+                    >
+                      确定
+                    </button>
+                    <button onClick={() => setRenaming(null)}>取消</button>
+                  </div>
+                ) : (
+                  <>
+                    <span className="grow">
+                      {c.name}
+                      <small style={{ display: "inline", marginLeft: 6 }}>
+                        {c.target === "negative" ? "反向" : "正向"} · {count} 块
+                      </small>
+                    </span>
+                    <button
+                      className="icon"
+                      title="重命名分类"
+                      onClick={() => {
+                        setRenaming(c.name);
+                        setRenameTo(c.name);
+                      }}
+                    >
+                      <Pencil />
+                    </button>
+                    <button
+                      className="icon danger"
+                      title={
+                        count > 0
+                          ? "分类下有词块，请先迁移或删除词块"
+                          : "删除空分类"
+                      }
+                      disabled={count > 0}
+                      onClick={() => remove(c.name)}
+                    >
+                      <Trash2 />
+                    </button>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <small style={{ marginTop: 8 }}>
+          内置分类：画风、视角、外貌、服装、姿势、场景、质量词、反向词。可在上方添加任意自定义分类。
+        </small>
+      )}
+    </section>
+  );
+}
+
+export function SnippetWorkbench({
+  state,
+  run,
+  onCreatePreset,
+}: {
+  state: State;
+  run: Run;
+  onCreatePreset: (draft: Preset) => void;
+}) {
+  const snippets: Snippet[] = state.snippets ?? [];
+  const customCategories: SnippetCategory[] =
+    state.settings.snippetCategories ?? [];
+  const { owner } = state;
+
+  const [selectedIds, setSelectedIds] = useState<string[]>(() =>
+    loadSelection(owner),
+  );
+  const [activeCategory, setActiveCategory] = useState<string>("全部");
+  const [query, setQuery] = useState("");
+  const [editing, setEditing] = useState<Snippet | null>(null);
+  const [manageCats, setManageCats] = useState(false);
+
+  useEffect(() => {
+    setEditing(null);
+    setManageCats(false);
+    setSelectedIds(loadSelection(owner));
+  }, [owner]);
+
+  const categories = useMemo(
+    () => allCategories(snippets, customCategories),
+    [snippets, customCategories],
+  );
+
+  const counts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of snippets) {
+      map.set(s.category, (map.get(s.category) ?? 0) + 1);
+    }
+    return map;
+  }, [snippets]);
+
+  const assembled = useMemo(
+    () => assembleSnippets(selectedIds, snippets),
+    [selectedIds, snippets],
+  );
+
+  const updateSelected = (next: string[]) => {
+    setSelectedIds(next);
+    saveSelection(owner, next);
+  };
+
+  const toggleSelect = (id: string) => {
+    updateSelected(
+      selectedIds.includes(id)
+        ? selectedIds.filter((x) => x !== id)
+        : [...selectedIds, id],
+    );
+  };
+
+  const moveSelected = (id: string, delta: number) => {
+    const ids = assembled.items.map((x) => x.id);
+    const idx = ids.indexOf(id);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= ids.length) return;
+    const copy = [...ids];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(nextIdx, 0, moved);
+    updateSelected(copy);
+  };
+
+  const applyToPage = (
+    positive: string,
+    negative: string,
+    mode: "replace" | "append",
+    label?: string,
+  ) =>
+    run(async () => {
+      if (!positive && !negative) throw Error("请先勾选要拼装的词块");
+      const errors = await page<string[]>("applySnippets", {
+        owner,
+        positive,
+        negative,
+        mode,
+      });
+      if (errors?.length) return "未应用：" + errors.join("、");
+      if (label) return label;
+      return mode === "append"
+        ? "已追加拼装结果到生图页"
+        : "已覆盖填入生图页对应栏位";
+    });
+
+  if (editing) {
+    return (
+      <SnippetEditor
+        init={editing}
+        categories={categories}
+        customCategories={customCategories}
+        owner={owner}
+        close={() => setEditing(null)}
+        run={run}
+      />
+    );
+  }
+
+  const q = query.trim().toLowerCase();
+  const visible = snippets.filter((s) => {
+    if (activeCategory !== "全部" && s.category !== activeCategory)
+      return false;
+    if (!q) return true;
+    return [s.name, s.category, s.content].join(" ").toLowerCase().includes(q);
+  });
+
+  const newDraftForCurrentCategory = () =>
+    freshSnippet(
+      activeCategory === "全部" ? categories[0].name : activeCategory,
+      undefined,
+      customCategories,
+    );
+
+  return (
+    <>
+      <div className="row title-bar">
+        <h2>
+          词块库 <em>{snippets.length}</em>
+        </h2>
+        <span className="spacer" />
+        <button
+          className={manageCats ? "tonal" : ""}
+          onClick={() => setManageCats(!manageCats)}
+        >
+          <FolderPlus />
+          分类
+        </button>
+        <button
+          className="primary"
+          onClick={() => setEditing(newDraftForCurrentCategory())}
+        >
+          <Plus />
+          新建词块
+        </button>
+      </div>
+
+      {manageCats && (
+        <CategoryManager
+          categories={categories}
+          customCategories={customCategories}
+          counts={counts}
+          owner={owner}
+          run={run}
+          close={() => setManageCats(false)}
+        />
+      )}
+
+      <section
+        className={"assembly-tray" + (assembled.items.length ? " active" : "")}
+      >
+        <div className="row">
+          <Blocks />
+          <h3>
+            拼装台
+            {assembled.items.length > 0 && <em>{assembled.items.length} 块</em>}
+          </h3>
+          <span className="spacer" />
+          {assembled.items.length > 0 && (
+            <>
+              <button
+                className="link"
+                title="复制拼装后的提示词"
+                onClick={() =>
+                  run(async () => {
+                    const lines = [
+                      assembled.positive &&
+                        (assembled.negative
+                          ? "正向：\n" + assembled.positive
+                          : assembled.positive),
+                      assembled.negative &&
+                        (assembled.positive
+                          ? "反向：\n" + assembled.negative
+                          : assembled.negative),
+                    ].filter(Boolean);
+                    await navigator.clipboard.writeText(lines.join("\n\n"));
+                    return "已复制拼装结果";
+                  })
+                }
+              >
+                <ClipboardCopy />
+                复制
+              </button>
+              <button className="link" onClick={() => updateSelected([])}>
+                清空
+              </button>
+            </>
+          )}
+        </div>
+
+        {!assembled.items.length ? (
+          <small style={{ marginTop: 4 }}>
+            点击下方词块卡片即可勾选加入拼装，支持同分类多选、自由调序并一键填入生图页。
+          </small>
+        ) : (
+          <>
+            <div className="assembly-order">
+              {assembled.items.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className={
+                    "assembly-chip" +
+                    (item.target === "negative" ? " negative" : "")
+                  }
+                >
+                  <span className="assembly-index">{idx + 1}</span>
+                  <span className="assembly-label">
+                    <b>{item.category}</b> · {item.name}
+                  </span>
+                  <button
+                    className="icon"
+                    aria-label={"前移 " + item.name}
+                    disabled={idx === 0}
+                    onClick={() => moveSelected(item.id, -1)}
+                  >
+                    <ArrowUp />
+                  </button>
+                  <button
+                    className="icon"
+                    aria-label={"后移 " + item.name}
+                    disabled={idx === assembled.items.length - 1}
+                    onClick={() => moveSelected(item.id, 1)}
+                  >
+                    <ArrowDown />
+                  </button>
+                  <button
+                    className="icon danger"
+                    aria-label={"移出 " + item.name}
+                    onClick={() => toggleSelect(item.id)}
+                  >
+                    <X />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {assembled.positive && (
+              <div className="assembly-preview-block">
+                <small>正向拼接预览</small>
+                <div
+                  className="split-preview"
+                  aria-label="正向拼接预览"
+                  style={{ marginBottom: 4 }}
+                >
+                  {assembled.positive}
+                </div>
+              </div>
+            )}
+
+            {assembled.negative && (
+              <div className="assembly-preview-block">
+                <small>反向拼接预览</small>
+                <div
+                  className="split-preview negative-preview"
+                  aria-label="反向拼接预览"
+                  style={{ marginBottom: 4 }}
+                >
+                  {assembled.negative}
+                </div>
+              </div>
+            )}
+
+            <div className="row wrap" style={{ marginBottom: 0 }}>
+              <button
+                className="primary"
+                onClick={() =>
+                  applyToPage(assembled.positive, assembled.negative, "append")
+                }
+              >
+                <Plus />
+                追加到页面
+              </button>
+              <button
+                className="tonal"
+                onClick={() =>
+                  applyToPage(assembled.positive, assembled.negative, "replace")
+                }
+              >
+                覆盖填入
+              </button>
+              <button
+                onClick={() => onCreatePreset(presetFromAssembly(assembled))}
+              >
+                <Layers />
+                存为整套预设
+              </button>
+            </div>
+            <small style={{ marginTop: 6 }}>
+              仅写入已选中的正向或反向栏位，未选栏位保持生图页原样。
+            </small>
+          </>
+        )}
+      </section>
+
+      <div className="filter-bar" role="tablist" aria-label="词块分类筛选">
+        <button
+          className={"pill-tab" + (activeCategory === "全部" ? " on" : "")}
+          onClick={() => setActiveCategory("全部")}
+        >
+          全部 ({snippets.length})
+        </button>
+        {categories.map((c) => {
+          const count = counts.get(c.name) ?? 0;
+          return (
+            <button
+              key={c.name}
+              className={
+                "pill-tab" +
+                (activeCategory === c.name ? " on" : "") +
+                (c.target === "negative" ? " neg-pill" : "")
+              }
+              onClick={() => setActiveCategory(c.name)}
+            >
+              {c.name}
+              {count > 0 ? ` (${count})` : ""}
+            </button>
+          );
+        })}
+      </div>
+
+      {snippets.length >= 4 && (
+        <div className="search-box">
+          <Search />
+          <input
+            aria-label="搜索词块"
+            placeholder="搜索词块名称、分类或提示词…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button
+              className="icon"
+              aria-label="清空词块搜索"
+              onClick={() => setQuery("")}
+            >
+              <X />
+            </button>
+          )}
+        </div>
+      )}
+
+      {!snippets.length && (
+        <section className="empty">
+          <div className="orb">
+            <Sparkles />
+          </div>
+          <h2>把常用提示词拆成积木存起来</h2>
+          <p>
+            按画风、视角、姿势、外貌、反向词等分类单独保存，画图时像搭积木一样自由勾选拼装。
+          </p>
+          <button onClick={() => setEditing(newDraftForCurrentCategory())}>
+            <Plus />
+            新建第一个词块
+          </button>
+        </section>
+      )}
+
+      {!!snippets.length && !visible.length && (
+        <section className="empty">
+          <p>
+            {query
+              ? `未找到匹配「${query}」的词块`
+              : `「${activeCategory}」分类下还没有词块`}
+          </p>
+          <div className="row" style={{ justifyContent: "center" }}>
+            {query ? (
+              <button onClick={() => setQuery("")}>显示全部词块</button>
+            ) : (
+              <button onClick={() => setEditing(newDraftForCurrentCategory())}>
+                <Plus />
+                在「{activeCategory}」下新建词块
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {visible.map((item) => {
+        const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
+        const picked = orderIndex >= 0;
+        const isNeg = item.target === "negative";
+        return (
+          <section
+            key={item.id}
+            className={
+              "snippet-card" +
+              (picked ? (isNeg ? " picked negative" : " picked") : "")
+            }
+          >
+            <div className="row">
+              <button
+                type="button"
+                aria-pressed={picked}
+                aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
+                className={
+                  "snippet-pick" +
+                  (picked ? (isNeg ? " on negative" : " on") : "")
+                }
+                onClick={() => toggleSelect(item.id)}
+              >
+                {picked ? `#${orderIndex + 1}` : <Plus />}
+              </button>
+              <div
+                className="grow snippet-click-area"
+                onClick={() => toggleSelect(item.id)}
+              >
+                <strong>{item.name}</strong>
+                <div className="preset-meta">
+                  <span className={"tag-pill " + (isNeg ? "coral" : "blue")}>
+                    {item.category}
+                  </span>
+                  {isNeg && <span className="tag-pill coral">反向</span>}
+                  {item.updatedAt && (
+                    <span className="tag-pill" title={lifetime(item)}>
+                      {stamp(item.updatedAt)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="preset-actions">
+                <button
+                  className="icon"
+                  title="编辑"
+                  onClick={() => setEditing(item)}
+                >
+                  <Pencil />
+                </button>
+                <button
+                  className="icon"
+                  title="复制"
+                  onClick={() =>
+                    setEditing({
+                      ...item,
+                      id: uid(),
+                      rev: uid(),
+                      history: [],
+                      createdAt: undefined,
+                      updatedAt: undefined,
+                      name: item.name + " 副本",
+                    })
+                  }
+                >
+                  <Copy />
+                </button>
+                <button
+                  className="icon danger"
+                  title="删除"
+                  onClick={() => {
+                    if (confirm("删除词块「" + item.name + "」？"))
+                      run(async () => {
+                        await api("saveSnippet", {
+                          owner,
+                          s: { ...item, deleted: true },
+                        });
+                        if (picked)
+                          updateSelected(
+                            selectedIds.filter((x) => x !== item.id),
+                          );
+                      });
+                  }}
+                >
+                  <Trash2 />
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="preset-snippet snippet-click-area"
+              onClick={() => toggleSelect(item.id)}
+            >
+              {item.content}
+            </div>
+
+            <div className="row">
+              <small>
+                {picked
+                  ? `已在拼装台第 ${orderIndex + 1} 位`
+                  : "点击卡片加入拼装"}
+              </small>
+              <span className="spacer" />
+              <button
+                className="link"
+                onClick={() =>
+                  applyToPage(
+                    isNeg ? "" : item.content,
+                    isNeg ? item.content : "",
+                    "append",
+                    `已追加「${item.name}」到生图页`,
+                  )
+                }
+              >
+                + 追加到页面
+              </button>
+            </div>
+          </section>
+        );
+      })}
+    </>
+  );
+}

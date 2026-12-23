@@ -15,9 +15,21 @@ import {
 } from "./drive-auth.ts";
 import { attach, verify, screen, changed } from "./attach.ts";
 import { registerSidePanel, resetGlobalSidePanel } from "./sidepanel.ts";
-import { reading } from "./usage.ts";
+import { alerts, reading } from "./usage.ts";
 import { configureLink, linkState } from "./vault.ts";
-import { all, put, get, active, edit, save, configure, user } from "./db.ts";
+import {
+  all,
+  put,
+  get,
+  active,
+  edit,
+  save,
+  saveSnippet,
+  saveSnippetCategories,
+  renameSnippetCategory,
+  configure,
+  user,
+} from "./db.ts";
 import { sync, resolveConflict } from "./sync.ts";
 import { monitor, stats } from "./monitor.ts";
 import { queueState, drain, begin, collect, retry } from "./queue.ts";
@@ -91,6 +103,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         conflicts: await all("conflicts", owner),
         ...(await queueState(owner)),
         items: u.items.filter((p) => !p.deleted),
+        snippets: (u.snippets ?? []).filter((s) => !s.deleted),
       };
     }
     if (m.op === "dav" || m.op === "forget") {
@@ -122,10 +135,54 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       scheduleChromeSync();
       return res;
     }
-    if (m.op === "settings") {
-      const res = await edit(owner, (u) => configure(u, m.settings));
+    if (m.op === "saveSnippet") {
+      const res = await edit(owner, (u) => saveSnippet(u, m.s));
       scheduleChromeSync();
       return res;
+    }
+    if (m.op === "saveSnippetCategories") {
+      const res = await edit(owner, (u) =>
+        saveSnippetCategories(u, m.categories),
+      );
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "renameSnippetCategory") {
+      const res = await edit(owner, (u) =>
+        renameSnippetCategory(u, String(m.from ?? ""), String(m.to ?? "")),
+      );
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "settings") {
+      const res = await edit(owner, (u) => {
+        configure(u, m.settings);
+        u.alerts = alerts(u.meter, u.settings);
+      });
+      if (owner === (await active()))
+        await chrome.action.setBadgeText({
+          text: res.alerts.length ? "!" : "",
+        });
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "muteTrialAlert") {
+      const muted = Boolean(m.muted);
+      const res = await edit(owner, (u) => {
+        const next = { ...u.settings };
+        if (muted) next.muteTrialAlert = true;
+        else delete next.muteTrialAlert;
+        configure(u, next);
+        u.alerts = alerts(u.meter, u.settings);
+      });
+      if (owner === (await active()))
+        await chrome.action.setBadgeText({
+          text: res.alerts.length ? "!" : "",
+        });
+      scheduleChromeSync();
+      return muted
+        ? "已关闭当前账号的试用提醒，以后不再显示"
+        : "已恢复试用提醒";
     }
     if (m.op === "select")
       return edit(owner, (u) => {

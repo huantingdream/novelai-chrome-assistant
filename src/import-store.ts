@@ -28,11 +28,17 @@ export async function importAll(owner: string, raw: string, options: unknown) {
         events = tx.objectStore("events");
       const u: User = await users.get(owner);
       if (!u) throw Error("当前账号尚未就绪");
-      const { next, added, updated, skipped, copied } = prepareImport(
-        u,
-        data,
-        choice,
-      );
+      const {
+        next,
+        added,
+        updated,
+        skipped,
+        copied,
+        snippetAdded,
+        snippetUpdated,
+        snippetCopied,
+        snippetSkipped,
+      } = prepareImport(u, data, choice);
       let count = 0;
       if (choice.stats)
         for (const record of data.events) {
@@ -45,6 +51,10 @@ export async function importAll(owner: string, raw: string, options: unknown) {
         }
       next.alerts = alerts(next.meter, next.settings);
       await users.put(next, owner);
+      const snippetSummary =
+        snippetAdded || snippetUpdated || snippetSkipped
+          ? `，词块新增 ${snippetAdded}${snippetCopied ? `（含 ${snippetCopied} 份副本）` : ""}、更新 ${snippetUpdated}、跳过 ${snippetSkipped}`
+          : "";
       note =
         "已导入 · 新增 " +
         added +
@@ -54,7 +64,9 @@ export async function importAll(owner: string, raw: string, options: unknown) {
         updated +
         " 套，跳过 " +
         skipped +
-        " 套，合入 " +
+        " 套" +
+        snippetSummary +
+        "，合入 " +
         count +
         " 批统计" +
         (choice.settings && data.settings ? "，已导入偏好" : "");
