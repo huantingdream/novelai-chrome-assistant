@@ -91,6 +91,22 @@ export function Tasks({ state, run }: Props) {
               <div className="row wrap">
                 <button
                   onClick={() =>
+                    run(async () => {
+                      const blob = await get<Blob>("photos", j.image);
+                      if (!blob) throw Error("暂存的原图已清理");
+                      const a = document.createElement("a");
+                      a.href = URL.createObjectURL(blob);
+                      a.download = j.actual || j.path.split("/").pop();
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+                      return "已交给浏览器下载，原任务仍保留";
+                    })
+                  }
+                >
+                  另存原图
+                </button>
+                <button
+                  onClick={() =>
                     task(j.reason.includes("同名") ? "rename" : "retry")
                   }
                 >

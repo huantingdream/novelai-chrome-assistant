@@ -1,3 +1,4 @@
+import { decode } from "@msgpack/msgpack";
 import { unzipSync } from "fflate";
 export const bus = "nai-studio-v2";
 export { imagePage as isImagePage } from "./features.ts";
@@ -106,6 +107,41 @@ export function images(bytes: Uint8Array): Uint8Array[] {
       },
     });
     return Object.values(zip).filter((b) => format(b));
+  }
+  // Length-prefixed MessagePack events carry both previews and final images.
+  if (bytes.length >= 5 && bytes[0] < 9) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const finals: Uint8Array[] = [];
+    const indices = new Set<number>();
+    let cursor = 0;
+    while (cursor < bytes.length) {
+      if (cursor + 4 > bytes.length) throw Error("数据流未完成");
+      const length = view.getUint32(cursor);
+      cursor += 4;
+      if (!length || length > bytes.length - cursor)
+        throw Error("图片帧长度异常");
+      const d = decode(bytes.subarray(cursor, cursor + length), {
+        maxMapLength: 2048,
+        maxArrayLength: 100000,
+      }) as any;
+      cursor += length;
+      if (
+        !/^(final|StreamingEventTypeFinal)$/i.test(
+          d?.event_type ?? d?.type ?? "",
+        )
+      )
+        continue;
+      const index = d.image_index ?? d.index;
+      const raw = d.image ?? d.data?.image ?? d.data;
+      const image = typeof raw === "string" ? bytes64(raw) : raw;
+      if (!(image instanceof Uint8Array) || !format(image)) continue;
+      if (Number.isSafeInteger(index)) {
+        if (indices.has(index)) continue;
+        indices.add(index);
+      }
+      finals.push(image);
+    }
+    return finals;
   }
   const raw = new TextDecoder().decode(bytes).trim();
   const out: Uint8Array[] = [];
