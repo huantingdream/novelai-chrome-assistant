@@ -15,3 +15,9 @@ test-results/
 *.webp
 *.jpg
 build-test/
+
+# Local handoff notes, packaged releases and user exports
+HANDOFF.local.md
+releases/
+NovelAI-backup-*.json
+nai-sync-v1-*.json

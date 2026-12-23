@@ -2,6 +2,8 @@
 
 给桌面 Chrome 使用的非官方扩展。用侧边栏切换生图预设，按规则保存新生成的原图，查看当前账号的用量。无需另起后台服务。Story 仅保留模块入口，不读取故事正文。
 
+开发接手请看 [交接文档](HANDOFF.md) 和 [开发约定](AGENTS.md)。Gemini CLI 可从 [GEMINI.md](GEMINI.md) 加载上下文，其他助手也可从 [agent.md](agent.md) 开始。
+
 ## 安装与第一次使用
 
 1. 使用桌面 Chrome 116 或更新版本。将扩展 ZIP 解压到准备长期保留的文件夹，找到直接包含 `manifest.json` 的那一级。自己构建时选择 `dist`。GitHub 的 Source code 压缩包需要先构建。
