@@ -1,4 +1,5 @@
-import { active, get, put } from "./db.ts";
+import { active, edit, get, put } from "./db.ts";
+import { change } from "./model.ts";
 import { Pause } from "./dav.ts";
 import { DriveClient, scope, type DriveLink } from "./drive.ts";
 
@@ -217,7 +218,18 @@ export async function connectDrive(
       ? old.id
       : crypto.randomUUID();
   await put("system", key(owner), { ...who, id, folder, enabled: true });
-  return "已连接 Google Drive（" + who.display + "）";
+  await edit(owner, (u) => {
+    if (!u.settings.archive.dest.includes("drive")) {
+      u.settings = change({
+        ...u.settings,
+        archive: {
+          ...u.settings.archive,
+          dest: [...u.settings.archive.dest, "drive"],
+        },
+      });
+    }
+  });
+  return "已连接 Google Drive（" + who.display + "），已自动启用云盘归档";
 }
 
 export async function useDrive<T>(

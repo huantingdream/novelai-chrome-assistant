@@ -45,40 +45,70 @@ import {
 } from "./model.ts";
 import "./style.css";
 
+export const readyTargets = (
+  state?: State,
+): Partial<Record<Target, boolean>> =>
+  state
+    ? {
+        local: Boolean(state.dirs?.local),
+        folder: Boolean(state.dirs?.folder),
+        drive: Boolean(state.drive?.enabled),
+        dav: Boolean(state.link?.media),
+      }
+    : {};
+
 export function RouteEditor({
   a,
+  ready,
   update,
 }: {
   a: Archive;
+  ready?: Partial<Record<Target, boolean>>;
   update: (v: Archive) => void;
 }) {
+  const readyCount = ready
+    ? a.dest.filter((k) => ready[k]).length
+    : a.dest.length;
+  const skippedCount = ready ? a.dest.length - readyCount : 0;
   return (
     <section>
       <div className="section-head">
         <h3>保存位置与命名</h3>
         <small>
-          {a.dest.length ? `已选 ${a.dest.length} 处` : "已停用保存"}
+          {!a.dest.length
+            ? "已停用保存"
+            : ready
+              ? `本机生效 ${readyCount} 处` +
+                (skippedCount > 0 ? `（跳过 ${skippedCount} 处未配置）` : "")
+              : `已选 ${a.dest.length} 处`}
         </small>
       </div>
       <div className="row wrap">
-        {(Object.keys(targets) as Target[]).map((k) => (
-          <button
-            key={k}
-            aria-pressed={a.dest.includes(k)}
-            className={a.dest.includes(k) ? "chip on" : "chip"}
-            onClick={() =>
-              update({
-                ...a,
-                dest: a.dest.includes(k)
-                  ? a.dest.filter((x) => x !== k)
-                  : [...a.dest, k],
-              })
-            }
-          >
-            {a.dest.includes(k) && <Check />}
-            {targets[k]}
-          </button>
-        ))}
+        {(Object.keys(targets) as Target[]).map((k) => {
+          const on = a.dest.includes(k);
+          const unready = on && ready && !ready[k];
+          return (
+            <button
+              key={k}
+              aria-pressed={on}
+              title={
+                unready
+                  ? "当前设备尚未授权/连接此位置，生图时会自动跳过"
+                  : undefined
+              }
+              className={"chip" + (on ? (unready ? " on unready" : " on") : "")}
+              onClick={() =>
+                update({
+                  ...a,
+                  dest: on ? a.dest.filter((x) => x !== k) : [...a.dest, k],
+                })
+              }
+            >
+              {on && <Check />}
+              {targets[k]}
+            </button>
+          );
+        })}
       </div>
       <div className="cols">
         <label>
@@ -98,7 +128,7 @@ export function RouteEditor({
       </div>
       <small>
         {
-          "可用变量：{date} {time} {preset} {seed} {index} {id}，统一归档带参数 PNG。"
+          "未连接或未选文件夹的位置在本机自动跳过，不会产生失败任务。变量：{date} {time} {preset} {seed} {index} {id}。"
         }
       </small>
     </section>
@@ -452,6 +482,7 @@ function Editor({
       {p.archive && (
         <RouteEditor
           a={p.archive}
+          ready={readyTargets(state)}
           update={(archive) => set({ ...p, archive })}
         />
       )}
@@ -834,11 +865,13 @@ function App() {
                     </section>
                   );
                 })}
-                {state.settings.archive.dest.includes("local") &&
-                  !state.dirs.local && (
+                {state.settings.archive.dest.length > 0 &&
+                  !state.settings.archive.dest.some(
+                    (k) => readyTargets(state)[k],
+                  ) && (
                     <button className="wide tonal" onClick={() => setTab(3)}>
                       <Cloud />
-                      配置原图自动保存目录
+                      配置原图保存目录或连接网盘
                       <ChevronRight />
                     </button>
                   )}

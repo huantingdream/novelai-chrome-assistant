@@ -1,7 +1,7 @@
 import { useDrive } from "./drive-auth.ts";
-import type { Reservation } from "./drive.ts";
+import type { DriveLink, Reservation } from "./drive.ts";
 const remote = (t: Target) => t === "drive" || t === "dav";
-import { connection } from "./vault.ts";
+import { connection, type Link } from "./vault.ts";
 import { identical, Pause, Temporary } from "./dav.ts";
 import { active, all, get, put, edit, user, db } from "./db.ts";
 import type { Target, Archive } from "./model.ts";
@@ -63,6 +63,30 @@ const unfinished = new Map<
   string,
   { batch: Batch; chunks: string[]; size: number }
 >();
+export async function isTargetConfigured(
+  owner: string,
+  target: Target,
+): Promise<boolean> {
+  if (target === "local" || target === "folder")
+    return Boolean(await get<Folder>("system", owner + "/" + target));
+  if (target === "drive")
+    return Boolean((await get<DriveLink>("system", owner + "/drive"))?.enabled);
+  if (target === "dav")
+    return Boolean((await get<Link>("system", owner + "/dav"))?.media);
+  return false;
+}
+
+export async function filterConfiguredTargets(
+  owner: string,
+  dest: Target[],
+): Promise<Target[]> {
+  const unique = [...new Set(dest)];
+  const checks = await Promise.all(
+    unique.map((t) => isTargetConfigured(owner, t)),
+  );
+  return unique.filter((_, i) => checks[i]);
+}
+
 export async function begin(owner: string, tab: number, m: any) {
   if (
     typeof m.id !== "string" ||
@@ -72,7 +96,9 @@ export async function begin(owner: string, tab: number, m: any) {
     throw Error("批次信息异常");
   const u = await user(owner);
   const p = u.items.find((x) => x.id === m.preset && !x.deleted);
-  const rule = p?.archive ?? u.settings.archive;
+  const rawRule = p?.archive ?? u.settings.archive;
+  const activeDest = await filterConfiguredTargets(owner, rawRule.dest);
+  const rule: Archive = { ...rawRule, dest: activeDest };
   const batch: Batch = {
     presetRev: p?.rev,
     owner,
@@ -87,7 +113,7 @@ export async function begin(owner: string, tab: number, m: any) {
   };
   if (Number.isSafeInteger(m.cost) && m.cost >= 0) batch.cost = m.cost;
   if (Number.isSafeInteger(m.seed) && m.seed >= 0) batch.seed = m.seed;
-  for (const t of new Set(rule.dest))
+  for (const t of activeDest)
     batch.binding[t] = (await get("system", owner + "/" + t))?.id;
   await put("system", "batch/" + tab + ":" + m.id, batch);
 }
@@ -330,6 +356,15 @@ export async function drain(
         Number(remote(a.target)) - Number(remote(b.target)) || a.time - b.time,
     );
     for (const j of list) {
+      if (
+        (j.target === "local" || j.target === "folder") &&
+        j.state === "paused" &&
+        !j.binding &&
+        !(await get<Folder>("system", owner + "/" + j.target))
+      ) {
+        await delJob(j);
+        continue;
+      }
       if (
         renewed &&
         owner === renewed.owner &&

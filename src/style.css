@@ -657,6 +657,14 @@ article {
   font-weight: 500;
 }
 
+.chip.on.unready,
+.chip.on.unready:hover:not(:disabled) {
+  background: transparent;
+  border-style: dashed;
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
 /* Forms & Inputs */
 fieldset {
   min-width: 0;

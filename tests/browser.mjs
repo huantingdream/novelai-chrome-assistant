@@ -866,6 +866,70 @@ try {
     console.log(
       "tab-scoped sidePanel, Chrome native sync and zero-rebuild custom Drive client config OK",
     );
+    // Regression: unconfigured default 'local' target must NOT spawn failed jobs or leak blobs,
+    // and stale unconfigured local jobs from prior builds are automatically cleaned on drain.
+    assert.ok(!(await state()).dirs.local);
+    await page.bringToFront();
+    await page.evaluate((url) => fetch(url).then((r) => r.json()), path);
+    await pollState((d) => d.stats.day.images === 4);
+    assert.equal((await state()).jobs.length, 0);
+    await panel.evaluate(async (owner) => {
+      const db = await new Promise((resolve) => {
+        const op = indexedDB.open("novelai-studio");
+        op.onsuccess = () => resolve(op.result);
+      });
+      const tx = db.transaction(["jobs", "photos", "events"], "readwrite");
+      tx.objectStore("photos").put(
+        new Blob(["orphan"], { type: "image/png" }),
+        owner + "/legacy-0",
+      );
+      tx.objectStore("jobs").put(
+        {
+          id: owner + "/legacy-0/local",
+          owner,
+          image: owner + "/legacy-0",
+          target: "local",
+          path: "2026-12-23/默认/legacy.png",
+          ask: false,
+          manual: false,
+          state: "paused",
+          reason: "请到设置中授权目录",
+          tries: 1,
+          after: 0,
+          time: Date.now(),
+        },
+        owner + "/legacy-0/local",
+      );
+      const evStore = tx.objectStore("events");
+      const keys = await new Promise((resolve) => {
+        const q = evStore.getAllKeys(
+          IDBKeyRange.bound(owner + "/", owner + "/\uffff"),
+        );
+        q.onsuccess = () => resolve(q.result);
+      });
+      for (const k of keys) evStore.delete(k);
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+      db.close();
+    }, u.owner);
+    assert.equal((await state()).jobs.length, 1);
+    await send("resume");
+    assert.equal((await state()).jobs.length, 0);
+    const leakedPhotos = await panel.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const op = indexedDB.open("novelai-studio");
+        op.onsuccess = () => resolve(op.result);
+      });
+      const q = db.transaction("photos").objectStore("photos").count();
+      const count = await new Promise(
+        (resolve) => (q.onsuccess = () => resolve(q.result)),
+      );
+      db.close();
+      return count;
+    });
+    assert.equal(leakedPhotos, 0);
+    console.log(
+      "unconfigured local target skipped cleanly and legacy bogus local job auto-cleaned OK",
+    );
     if (fixture)
       await verifyDav(fixture, page, panel, u, png, path, dataURL, async () => {
         await ctx.close();

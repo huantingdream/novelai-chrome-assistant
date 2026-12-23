@@ -15,10 +15,11 @@ import {
   Users,
   SlidersHorizontal,
   Archive,
+  X,
 } from "lucide-react";
-import { RouteEditor, type Run } from "./panel.tsx";
+import { RouteEditor, readyTargets, type Run } from "./panel.tsx";
 import { api, type State } from "./client.ts";
-import { get, put } from "./db.ts";
+import { del, get, put } from "./db.ts";
 import { targets, uid, type Target } from "./model.ts";
 import type { Directory } from "./queue.ts";
 
@@ -426,6 +427,7 @@ export function LocalSettings({ state, run }: Props) {
         <>
           <RouteEditor
             a={s.archive}
+            ready={readyTargets(state)}
             update={(archive) => set({ ...s, archive })}
           />
           <section>
@@ -443,7 +445,7 @@ export function LocalSettings({ state, run }: Props) {
                       {state.dirs[t]
                         ? state.dirs[t] +
                           (state.granted?.[t] ? " · 可写入" : " · 需授权")
-                        : "未选择文件夹"}
+                        : "未选择文件夹（不运行本地任务）"}
                     </small>
                   </div>
                 </div>
@@ -456,10 +458,47 @@ export function LocalSettings({ state, run }: Props) {
                       重新授权
                     </button>
                   )}
-                  <button onClick={() => run(() => chooseDir(owner, t, false))}>
+                  <button
+                    onClick={() =>
+                      run(async () => {
+                        const msg = await chooseDir(owner, t, false);
+                        if (!s.archive.dest.includes(t))
+                          set({
+                            ...s,
+                            archive: {
+                              ...s.archive,
+                              dest: [...s.archive.dest, t],
+                            },
+                          });
+                        return msg;
+                      })
+                    }
+                  >
                     <FolderOpen />
                     {state.dirs[t] ? "更换" : "选择"}
                   </button>
+                  {state.dirs[t] && (
+                    <button
+                      className="icon danger"
+                      title={"移除" + targets[t]}
+                      aria-label={"移除" + targets[t]}
+                      onClick={() =>
+                        run(async () => {
+                          await del("system", owner + "/" + t);
+                          set({
+                            ...s,
+                            archive: {
+                              ...s.archive,
+                              dest: s.archive.dest.filter((x) => x !== t),
+                            },
+                          });
+                          return "已停用并移除" + targets[t];
+                        })
+                      }
+                    >
+                      <X />
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
