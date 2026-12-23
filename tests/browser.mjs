@@ -177,6 +177,52 @@ try {
       Array(4).fill(Buffer.from(png, "base64").length),
     ]);
     console.log("archive all 4 images in both folders OK");
+    const state = () =>
+      panel.evaluate(
+        async () => (await chrome.runtime.sendMessage({ op: "state" })).data,
+      );
+    assert.equal((await state()).stats.day.images, 4);
+    assert.equal((await state()).stats.day.estimated, 12);
+    const photos = await panel.evaluate(async () => {
+      const db = await new Promise((resolve) => {
+        const op = indexedDB.open("novelai-studio");
+        op.onsuccess = () => resolve(op.result);
+      });
+      const q = db.transaction("photos").objectStore("photos").count();
+      return new Promise((resolve) => (q.onsuccess = () => resolve(q.result)));
+    });
+    assert.equal(photos, 0);
+    const dataURL = "https://api.novelai.net/user/data";
+    await page.route(dataURL, (r) =>
+      r.fulfill({
+        headers: { "access-control-allow-origin": "*" },
+        json: {
+          information: { accountCreatedAt: 1700000000 },
+          subscription: {
+            tier: 3,
+            active: true,
+            trainingStepsLeft: {
+              fixedTrainingStepsLeft: 51,
+              purchasedTrainingSteps: 8,
+            },
+            usage: { percent: 10, purchasedPercent: 4 },
+          },
+        },
+      }),
+    );
+    await page.evaluate((url) => fetch(url).then((r) => r.json()), dataURL);
+    await page.waitForTimeout(350);
+    const u = await state();
+    assert.equal(u.meter.total, 59);
+    assert.equal(u.alerts.length, 2);
+    assert.equal(u.stats.day.images, 0);
+    assert.equal(u.items.length, 0);
+    console.log(
+      "temporary blobs cleared, subscription and account isolation OK",
+    );
+    await panel.reload();
+    await press("用量");
+    await snap(panel, "quota");
   }
   assert.deepEqual(errors, []);
 } finally {

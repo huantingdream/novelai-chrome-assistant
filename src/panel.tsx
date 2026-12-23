@@ -1,3 +1,4 @@
+import { Usage } from "./usage-ui.tsx";
 import { LocalSettings, Tasks } from "./archive-ui.tsx";
 import React, { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -594,6 +595,7 @@ function App() {
                 </small>
               </>
             )}
+            {tab === 1 && <Usage state={state} />}
             {tab === 2 && <Tasks state={state} run={run} />}
             {tab === 3 && (
               <LocalSettings

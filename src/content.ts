@@ -1,5 +1,6 @@
 import { as64, bus, images, isImagePage } from "./wire.ts";
 import {
+  balance,
   quote,
   ready,
   apply,
@@ -144,6 +145,25 @@ window.addEventListener("message", (e) => {
     return;
   const d = e.data,
     id = d.id;
+  if (d.kind === "reset" || d.kind === "meter") {
+    if (d.kind === "reset") {
+      pending.clear();
+      loaded = false;
+      local = undefined;
+      clearComposition();
+    }
+    void api(d.kind, { meter: d.meter, account: d.account })
+      .then((r) => {
+        if (r?.owner && owner !== r.owner) {
+          local = undefined;
+          loaded = false;
+          owner = r.owner;
+          clearComposition();
+        }
+      })
+      .catch(() => {});
+    return;
+  }
   if (typeof id !== "string" || id.length !== 36) return;
   if (d.kind === "start") {
     const cost = quote(),
@@ -193,3 +213,14 @@ window.addEventListener("message", (e) => {
     })().catch(() => note("自动归档未完成，请从 NovelAI 下载原图"));
   }
 });
+
+let seen: number | undefined;
+setInterval(() => {
+  if (!chrome.runtime?.id || !isImagePage(location.pathname) || !ready())
+    return;
+  const total = balance();
+  if (total === undefined || seen === total) return;
+  seen = total;
+  if (owner && owner !== "local")
+    void api("meter", { meter: { total } }).catch(() => {});
+}, 4500);

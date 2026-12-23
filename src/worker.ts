@@ -1,3 +1,4 @@
+import { monitor, stats } from "./monitor.ts";
 import { queueState, drain, begin, collect, retry } from "./queue.ts";
 chrome.alarms.create("resume", { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((a) => {
@@ -19,6 +20,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         });
       return {
         ...u,
+        stats: await stats(u),
         ...(await queueState(owner)),
         items: u.items.filter((p) => !p.deleted),
       };
@@ -38,6 +40,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     new URL(s.url).origin === "https://novelai.net" &&
     isImagePage(new URL(s.url).pathname)
   ) {
+    if (m.op === "meter" || m.op === "reset") return monitor(m);
     if (m.op === "begin") return begin(owner, s.tab.id, m);
     if (["piece", "image", "finish"].includes(m.op))
       return collect(owner, s.tab.id, m);

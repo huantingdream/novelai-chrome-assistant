@@ -347,3 +347,49 @@ input[type="checkbox"] {
   box-shadow: 0 3px 22px #111523;
   z-index: 1;
 }
+.cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.num {
+  font-size: 31px;
+  letter-spacing: -0.7px;
+  font-weight: 650;
+  margin: 10px 0;
+}
+.num small {
+  display: inline;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.meter {
+  background: linear-gradient(125deg, #302951, #1a2534);
+  border-color: #65579c;
+}
+.meter > small {
+  margin-top: 16px;
+}
+.meter span {
+  font-size: 13px;
+  color: #c2cbe1;
+}
+.meter progress {
+  width: 100%;
+  accent-color: var(--mint);
+  height: 9px;
+}
+.meter hr {
+  border: 0;
+  border-top: 1px solid #42475e;
+  margin: 14px 0;
+}
+.warn {
+  color: #f8c991;
+  background: #412f27;
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

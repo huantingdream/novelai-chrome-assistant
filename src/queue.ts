@@ -112,14 +112,12 @@ export async function collect(owner: string, tab: number, m: any) {
       "readwrite",
     );
     if (batch.rule.dest.length)
-      await tx
-        .objectStore("photos")
-        .put(
-          new Blob([b.buffer as ArrayBuffer], {
-            type: "image/" + (ext === "jpg" ? "jpeg" : ext),
-          }),
-          image,
-        );
+      await tx.objectStore("photos").put(
+        new Blob([b.buffer as ArrayBuffer], {
+          type: "image/" + (ext === "jpg" ? "jpeg" : ext),
+        }),
+        image,
+      );
     for (const target of new Set(batch.rule.dest)) {
       const id = image + "/" + target;
       const job: Job = {

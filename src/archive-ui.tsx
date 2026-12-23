@@ -189,6 +189,53 @@ export function LocalSettings({ state, run }: Props) {
       <h2>全局归档规则</h2>
       <RouteEditor a={s.archive} update={(archive) => set({ ...s, archive })} />
       <section>
+        <h3>额度提醒</h3>
+        <p>告警会在用量页和插件图标显示。浏览器通知可单独启用。</p>
+        {(["anlas", "usage", "days"] as const).map((k, i) => (
+          <label key={k}>
+            {["余额阈值（Anlas）", "V5 剩余阈值（%）", "提前提醒到期（天）"][i]}
+            <input
+              type="number"
+              min="0"
+              value={s[k]}
+              onChange={(e) => set({ ...s, [k]: +e.target.value })}
+            />
+          </label>
+        ))}
+        <label>
+          统计时区
+          <select
+            value={s.zone}
+            onChange={(e) => set({ ...s, zone: e.target.value })}
+          >
+            {[
+              ...new Set([
+                s.zone,
+                "UTC",
+                ...Intl.supportedValuesOf("timeZone"),
+              ]),
+            ].map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={s.notify}
+            onChange={async (e) => {
+              const notify =
+                e.target.checked &&
+                (await chrome.permissions.request({
+                  permissions: ["notifications"],
+                }));
+              set({ ...s, notify });
+            }}
+          />
+          浏览器通知
+        </label>
+      </section>
+      <section>
         <h3>冲突处理</h3>
         {(Object.keys(choices) as (keyof typeof choices)[]).map((k) => (
           <label key={k} className="row">
