@@ -1,3 +1,5 @@
+import { PromptTools } from "./prompt-ui.tsx";
+import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
 import { LocalSettings, Tasks } from "./archive-ui.tsx";
 import React, { useEffect, useState } from "react";
@@ -26,6 +28,8 @@ import { api, page, type State } from "./client.ts";
 import {
   blank,
   fresh,
+  fromPage,
+  editParts,
   snapshot,
   keys,
   labels,
@@ -90,13 +94,14 @@ export function RouteEditor({
     </section>
   );
 }
+type Draft = Preset & { imported?: boolean };
 function Editor({
   init,
   state,
   close,
   run,
 }: {
-  init: Preset;
+  init: Draft;
   state: State;
   close: () => void;
   run: Run;
@@ -104,9 +109,14 @@ function Editor({
   useEffect(() => {
     window.scrollTo(0, 0);
   }, []);
-  const [p, set] = useState(init),
+  const [p, set] = useState<Preset>(init),
     f = p.values;
-  const patch = (x: Partial<Fields>) => set({ ...p, values: { ...f, ...x } });
+  const patch = (x: Partial<Fields>) =>
+    set(
+      positive.some((k) => k in x)
+        ? editParts(p, x)
+        : { ...p, values: { ...f, ...x } },
+    );
   const roleFields = p.saved.some((k) =>
     ["roles", "roleUC", "positions"].includes(k),
   );
@@ -121,7 +131,7 @@ function Editor({
   return (
     <>
       <div className="row">
-        <button className="icon" onClick={close}>
+        <button className="icon" aria-label="返回预设列表" onClick={close}>
           <ChevronLeft />
         </button>
         <h2>编辑预设</h2>
@@ -176,6 +186,12 @@ function Editor({
               : "打开页面时加载一次，保留后续修改。"}
         </small>
       </section>
+      <PromptTools
+        p={p}
+        initial={init}
+        fromPage={!!init.imported}
+        update={set}
+      />
       <div className="row">
         <h3>字段范围</h3>
         <span className="spacer" />
@@ -199,7 +215,10 @@ function Editor({
           <small>保存</small>
           <small>应用</small>
         </div>
-        {keys.map((k) => {
+        {[
+          ...positive,
+          ...keys.filter((k) => !positive.some((part) => k === part)),
+        ].map((k) => {
           const included = p.saved.includes(k),
             checked = p.apply.includes(k);
           return (
@@ -237,7 +256,7 @@ function Editor({
                   }
                 />
               </div>
-              {included &&
+              {(included || positive.some((part) => part === k && !f[part])) &&
                 k !== "roles" &&
                 k !== "roleUC" &&
                 k !== "positions" &&
@@ -245,6 +264,13 @@ function Editor({
                   <textarea
                     aria-label={labels[k]}
                     rows={k === "prompt" ? 4 : 2}
+                    placeholder={
+                      k === "style"
+                        ? "如 watercolor, anime style"
+                        : k === "quality"
+                          ? "如 best quality, very aesthetic"
+                          : undefined
+                    }
                     value={f[k]}
                     onChange={(e) => patch({ [k]: e.target.value })}
                   />
@@ -422,7 +448,7 @@ function FieldChoice({
 }
 function App() {
   const [state, setState] = useState<State>(),
-    [editing, setEdit] = useState<Preset>(),
+    [editing, setEdit] = useState<Draft>(),
     [toast, show] = useState(""),
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
     [busy, setBusy] = useState(false);
@@ -545,7 +571,10 @@ function App() {
                     className="primary"
                     onClick={() =>
                       run(async () => {
-                        setEdit(fresh(await page<Fields>("read", { owner })));
+                        setEdit({
+                          ...fromPage(await page<Fields>("read", { owner })),
+                          imported: true,
+                        });
                       })
                     }
                   >

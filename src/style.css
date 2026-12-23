@@ -285,6 +285,7 @@ textarea {
   accent-color: #aa9aff;
 }
 textarea {
+  font-size: 13px;
   resize: vertical;
 }
 input:focus,
@@ -416,4 +417,109 @@ summary {
 .choose .row,
 .choose small {
   margin-top: 10px;
+}
+
+.prompt-tools {
+  background: linear-gradient(130deg, #24253c, #1b1e2d 77%);
+  border-color: #494767;
+  padding: 12px 14px;
+}
+.prompt-tools > .row > svg {
+  color: #b7a8ff;
+}
+.prompt-tools .link {
+  padding: 3px;
+  font-size: 12px;
+}
+.split-counts,
+.split-tabs,
+.split-list summary,
+.split-list label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.split-counts {
+  margin: 9px 0;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.split-counts span {
+  border-radius: 6px;
+  padding: 3px 8px;
+  background: #2a344c;
+  color: #bcd4ff;
+}
+.split-counts span[data-part="style"] {
+  color: #cebeff;
+  background: #3b315a;
+}
+.split-counts span[data-part="quality"] {
+  color: #91ead6;
+  background: #203c40;
+}
+.split-counts b {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.split-tabs {
+  margin: 10px 0 0;
+  gap: 12px;
+}
+.split-tabs button {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  font-size: 12px;
+  background: transparent;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.split-tabs button[aria-pressed="true"] {
+  color: #d9ceff;
+  border-color: var(--primary);
+}
+.split-preview {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 112px;
+  overflow: auto;
+  padding: 10px;
+  background: #111521;
+  color: #e0e3f5;
+  font-size: 13px;
+  border-radius: 0 8px 8px 8px;
+  margin: 0 0 8px;
+}
+.split-list summary {
+  font-size: 13px;
+  padding: 4px 0;
+}
+.split-list summary small {
+  margin-left: auto;
+}
+.split-list[open] svg {
+  transform: rotate(180deg);
+}
+.split-list > div {
+  max-height: 232px;
+  overflow: auto;
+}
+.split-list label {
+  margin: 0;
+  padding: 5px 1px;
+  border-top: 1px solid var(--line);
+}
+.split-list label span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  flex: 1;
+  min-width: 0;
+}
+.split-list select {
+  width: 86px;
+  flex: none;
+  margin: 0;
+  padding: 6px;
+  font-size: 12px;
 }

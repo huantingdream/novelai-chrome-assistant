@@ -103,7 +103,9 @@ try {
       .catch(() => {});
   }
   await prompt.click();
-  await page.keyboard.type("lighthouse");
+  await page.keyboard.type(
+    live ? "masterpiece, watercolor, lighthouse, very aesthetic" : "lighthouse",
+  );
   await page.waitForTimeout(300);
   await panel.bringToFront();
   await panel.goto(ext);
@@ -115,6 +117,64 @@ try {
     await panel.waitForTimeout(350);
     console.log("status", await panel.getByRole("status").allTextContents());
   };
+  if (!live) {
+    const imported =
+      "masterpiece, watercolor, lighthouse, 1.2::artist: Example::, very aesthetic, custom ink";
+    const field = (name) => panel.getByLabel(name, { exact: true });
+    await prompt.fill(imported);
+    await panel.bringToFront();
+    await press("从页面保存");
+    await field("画风").waitFor();
+    assert.equal(
+      await field("画风").inputValue(),
+      "watercolor, 1.2::artist: Example::",
+    );
+    assert.equal(
+      await field("主体提示词").inputValue(),
+      "lighthouse, custom ink",
+    );
+    assert.equal(
+      await field("质量词").inputValue(),
+      "masterpiece, very aesthetic",
+    );
+    assert.equal(await panel.locator(".split-preview").innerText(), imported);
+    await snap(panel, "split");
+    await press("还原原文");
+    assert.equal(await field("主体提示词").inputValue(), imported);
+    assert.equal(await field("保存画风").isChecked(), false);
+    await press("自动拆分");
+    await panel.locator(".split-list summary").click();
+    await field("分类 custom ink").selectOption("style");
+    assert.equal(await field("主体提示词").inputValue(), "lighthouse");
+    assert.equal(
+      await field("画风").inputValue(),
+      "watercolor, 1.2::artist: Example::, custom ink",
+    );
+    await field("质量词").fill("best quality");
+    const revised =
+      "watercolor, 1.2::artist: Example::, custom ink, lighthouse, best quality";
+    assert.equal(await panel.locator(".split-preview").innerText(), revised);
+    await press("页面原文");
+    assert.equal(await panel.locator(".split-preview").innerText(), imported);
+    assert.equal((await prompt.innerText()).trim(), imported);
+    await press("拼接预览");
+    await panel.setViewportSize({ width: 320, height: 850 });
+    assert.equal(
+      await panel.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+      true,
+    );
+    await panel.evaluate(() => window.scrollTo(0, 175));
+    await snap(panel, "split-narrow");
+    await panel.setViewportSize({ width: 398, height: 860 });
+    await press("取消编辑");
+    await prompt.fill("lighthouse");
+    await panel.bringToFront();
+    console.log(
+      "page split, per-tag move, preview, reset and cancel without changing draft OK",
+    );
+  }
   await press("从页面保存");
   await status();
   await panel.getByPlaceholder("如 海岸水彩").fill("海岸水彩");
@@ -122,6 +182,24 @@ try {
     await panel.getByLabel("主体提示词", { exact: true }).inputValue(),
     "lighthouse",
   );
+  if (live) {
+    assert.equal(
+      await panel.getByLabel("画风", { exact: true }).inputValue(),
+      "watercolor",
+    );
+    assert.equal(
+      await panel.getByLabel("质量词", { exact: true }).inputValue(),
+      "masterpiece, very aesthetic",
+    );
+    assert.equal(
+      await panel.locator(".split-preview").innerText(),
+      "masterpiece, watercolor, lighthouse, very aesthetic",
+    );
+    await panel.getByLabel("保存质量词", { exact: true }).uncheck();
+    console.log(
+      "public page automatic style and quality split, original sequence preview and selective saving OK",
+    );
+  }
   await panel.getByLabel("保存画风", { exact: true }).check();
   await panel.getByLabel("画风", { exact: true }).fill("watercolor");
   await panel.getByLabel("负面词", { exact: true }).fill("blur");

@@ -1,3 +1,4 @@
+import { splitPrompt, orderedPrompt, positive, type Parts } from "./prompt.ts";
 import { z } from "zod";
 export const labels = {
   prompt: "主体提示词",
@@ -73,6 +74,11 @@ export const preset = z.object({
   saved: mask,
   apply: mask,
   values: fields,
+  layout: z
+    .string()
+    .max(60000)
+    .regex(/^[PSQ,，、\s]*$/u)
+    .optional(),
   archive: archive.nullable(),
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
@@ -171,6 +177,25 @@ export function fresh(values = blank()): Preset {
     history: [],
   };
 }
+export function fromPage(values: Fields): Preset {
+  const { layout, ...parts } = splitPrompt(values.prompt);
+  const p = fresh({ ...values, ...parts });
+  if (layout) p.layout = layout;
+  return p;
+}
+export function editParts(p: Preset, changes: Partial<Parts>): Preset {
+  const values = { ...p.values, ...changes };
+  const added = positive.filter(
+    (k) => changes[k]?.trim() && !p.saved.includes(k),
+  );
+  return {
+    ...p,
+    values,
+    layout: undefined,
+    saved: [...p.saved, ...added],
+    apply: [...p.apply, ...added],
+  };
+}
 export function snapshot(input: Preset): Preset {
   const p = preset.parse(input);
   p.apply = p.apply.filter((k) => p.saved.includes(k));
@@ -183,6 +208,8 @@ export function snapshot(input: Preset): Preset {
       k !== "roleUC"
     )
       p.values[k] = empty[k];
+  if (p.layout && orderedPrompt(p.values, p.layout) === undefined)
+    delete p.layout;
   if (!p.saved.includes("positions")) p.values.custom = false;
   p.values.roles = p.saved.some((k) =>
     ["roles", "roleUC", "positions"].includes(k),
