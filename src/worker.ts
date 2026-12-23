@@ -1,3 +1,4 @@
+import { connectDrive, driveLink } from "./drive-auth.ts";
 import { attach, verify, screen, changed } from "./attach.ts";
 import { reading } from "./usage.ts";
 chrome.runtime.onInstalled.addListener(() => {
@@ -28,12 +29,18 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
   if (s.url?.startsWith(chrome.runtime.getURL(""))) {
     if (m.owner && m.owner !== owner) throw Error("当前账号已变更，请重新打开");
     if (m.op === "attach") return attach();
+    if (m.op === "drive") {
+      const value = await connectDrive(owner, !!m.disconnect);
+      if (!m.disconnect) void drain(true);
+      return value;
+    }
     if (m.op === "state") {
       const u =
         (await get<Awaited<ReturnType<typeof user>>>("users", owner)) ??
         (await edit(owner, () => {}));
       return {
         ...u,
+        drive: await driveLink(owner),
         meter: (await screen(owner)) ?? u.meter,
         stats: await stats(u),
         ...(await linkState(owner)),

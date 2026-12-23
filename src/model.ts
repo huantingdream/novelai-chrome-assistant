@@ -54,12 +54,13 @@ export const modes = {
 export const targets = {
   local: "本地目录",
   folder: "网盘同步目录",
+  drive: "Google Drive",
   dav: "WebDAV",
 };
 export type Target = keyof typeof targets;
-const target = z.enum(["local", "folder", "dav"]);
+const target = z.enum(["local", "folder", "dav", "drive"]);
 const archive = z.object({
-  dest: target.array().max(3),
+  dest: target.array().max(4),
   dir: z.string().max(240),
   file: name,
 });

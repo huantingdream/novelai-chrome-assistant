@@ -1,5 +1,5 @@
 import { build } from "vite";
-import { writeFile } from "node:fs/promises";
+import { writeFile, readFile } from "node:fs/promises";
 import { zlibSync } from "fflate";
 import { crc32 } from "node:zlib";
 const outDir = process.env.NAI_OUT || "dist";
@@ -72,4 +72,20 @@ for (const s of [16, 32, 48, 128]) {
       chunk("IEND", Buffer.alloc(0)),
     ]),
   );
+}
+
+const client =
+  process.env.NAI_GOOGLE_CLIENT_ID ||
+  (await readFile("google-client.local", "utf8").catch(() => "")).trim();
+if (client) {
+  if (!/^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(client))
+    throw Error("Invalid Google Chrome extension client ID");
+  const path = outDir + "/manifest.json";
+  const m = JSON.parse(await readFile(path, "utf8"));
+  m.oauth2 = {
+    client_id: client,
+    scopes: ["https://www.googleapis.com/auth/drive.file"],
+  };
+  m.host_permissions.push("https://www.googleapis.com/*");
+  await writeFile(path, JSON.stringify(m, null, 2));
 }

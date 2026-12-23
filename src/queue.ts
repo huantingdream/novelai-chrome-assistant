@@ -1,3 +1,6 @@
+import { useDrive } from "./drive-auth.ts";
+import type { Reservation } from "./drive.ts";
+const remote = (t: Target) => t === "drive" || t === "dav";
 import { connection } from "./vault.ts";
 import { identical, Pause, Temporary } from "./dav.ts";
 import { active, all, get, put, edit, user, db } from "./db.ts";
@@ -26,6 +29,7 @@ type Job = {
   target: Target;
   path: string;
   actual?: string;
+  reservation?: Reservation;
   binding?: string;
   ask: boolean;
   manual: boolean;
@@ -251,7 +255,22 @@ async function processJob(j: Job) {
   try {
     const data = await get<Blob>("photos", j.image);
     if (!data) throw new Pause("原图不可用");
-    if (j.target === "dav") {
+    if (j.target === "drive") {
+      j.actual = await useDrive(j.owner, j.binding, (c, l) =>
+        c.upload(
+          l.folder,
+          j.path,
+          data,
+          j.ask,
+          j.reservation,
+          async (target) => {
+            j.reservation = target;
+            j.actual = target.name;
+            await put("jobs", j.id, j);
+          },
+        ),
+      );
+    } else if (j.target === "dav") {
       const { l, client } = await connection(j.owner);
       if (!l.media) throw new Pause("请在 WebDAV 设置开启原图上传");
       if (j.binding !== l.id) throw new Pause("目标已变更，请核对后重试");
@@ -276,8 +295,7 @@ async function processJob(j: Job) {
       e instanceof Pause || e instanceof Temporary
         ? e.message
         : "写入失败，请检查目录权限和剩余空间";
-    if (e instanceof Pause || j.manual || j.target !== "dav")
-      j.state = "paused";
+    if (e instanceof Pause || j.manual || !remote(j.target)) j.state = "paused";
     j.after = Date.now() + retryDelay(j.tries++);
     await put("jobs", j.id, j);
   }
@@ -299,15 +317,14 @@ export async function drain(resume = false) {
     }
     const list = (await all<Job>("jobs", owner)).sort(
       (a, b) =>
-        Number(a.target === "dav") - Number(b.target === "dav") ||
-        a.time - b.time,
+        Number(remote(a.target)) - Number(remote(b.target)) || a.time - b.time,
     );
     for (const j of list) {
       if (
         resume &&
-        j.target === "dav" &&
+        remote(j.target) &&
         j.state === "paused" &&
-        /请先配置|重新输入|请重新授权|请先在|授权失败|请在 WebDAV/.test(
+        /请先连接|请先配置|重新输入|请重新授权|请先在|授权失败|请在 WebDAV/.test(
           j.reason,
         )
       ) {
@@ -333,8 +350,14 @@ export async function retry(owner: string, id: string, action: string) {
     if (!j || j.owner !== owner || j.state === "done") return;
     if (action === "discard") return delJob(j);
     if (action === "rename") j.ask = false;
-    if (action === "rebind")
-      j.binding = (await get("system", owner + "/" + j.target))?.id;
+    if (action === "rebind") {
+      const id = (await get("system", owner + "/" + j.target))?.id;
+      if (id !== j.binding) {
+        delete j.reservation;
+        delete j.actual;
+      }
+      j.binding = id;
+    }
     j.after = 0;
     j.state = "waiting";
     j.reason = "";

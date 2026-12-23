@@ -71,7 +71,7 @@ export function Tasks({ state, run }: Props) {
               <span className="spacer" />
               <small style={{ color: done ? "var(--mint)" : "#ffca94" }}>
                 {done
-                  ? j.target === "dav"
+                  ? j.target === "dav" || j.target === "drive"
                     ? "上传完成"
                     : "已写入"
                   : j.state === "paused"
@@ -188,6 +188,60 @@ export function LocalSettings({ state, run }: Props) {
           </article>
         ))}
         <small>网盘客户端负责将同步目录上传至云端。</small>
+      </section>
+      <section>
+        <div className="row">
+          <Cloud />
+          <h3>Google Drive 直传</h3>
+          <span className="spacer" />
+          <small>{state.drive?.enabled ? "已连接" : "未连接"}</small>
+        </div>
+        <p>
+          直接上传到 Google
+          云端硬盘，无需安装同步客户端。只请求本应用使用的文件权限。原图可能包含提示词和种子。
+        </p>
+        {!chrome.runtime.getManifest().oauth2?.client_id ? (
+          <small>
+            此构建需配置 Google OAuth 客户端，详见安装说明。扩展 ID 为{" "}
+            {chrome.runtime.id}
+          </small>
+        ) : owner === "local" ? (
+          <small>请在「用量」中核对 NovelAI 账号，无需刷新网页。</small>
+        ) : (
+          <>
+            {state.drive?.enabled && (
+              <a
+                target="_blank"
+                rel="noreferrer"
+                href={
+                  "https://drive.google.com/drive/folders/" + state.drive.folder
+                }
+              >
+                {state.drive.display} · 打开归档目录
+              </a>
+            )}
+            <div className="row wrap">
+              <button onClick={() => run(() => api("drive", { owner }))}>
+                {state.drive?.enabled ? "重新连接" : "连接 Google Drive"}
+              </button>
+              {state.drive?.enabled && (
+                <button
+                  className="link"
+                  onClick={() =>
+                    run(() => api("drive", { owner, disconnect: true }))
+                  }
+                >
+                  断开连接
+                </button>
+              )}
+            </div>
+            <small>
+              连接时会创建 NovelAI 专用子目录。选择下方「Google
+              Drive」并保存偏好，或单独编辑预设的归档位置。断开后可在 Google
+              账号中撤销授权。
+            </small>
+          </>
+        )}
       </section>
       <DavUI key={owner + (state.link?.id || "")} state={state} run={run} />
       <h2>全局归档规则</h2>
