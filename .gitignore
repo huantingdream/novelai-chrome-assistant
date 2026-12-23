@@ -1,0 +1,16 @@
+node_modules/
+dist/
+artifacts/
+coverage/
+*.log
+*.zip
+.env*
+.DS_Store
+playwright-report/
+test-results/
+*.local
+*.pem
+*.key
+*.png
+*.webp
+*.jpg

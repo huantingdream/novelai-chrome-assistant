@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "NovelAI Assistant · 绘图助手",
+  "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "description": "切换 NovelAI 生图预设，自动保存原图，查看用量，按需连接自己的 WebDAV。非官方扩展。",
+  "permissions": ["sidePanel", "storage", "alarms"],
+  "optional_permissions": ["notifications"],
+  "optional_host_permissions": ["https://*/*"],
+  "action": { "default_title": "打开绘图助手" },
+  "side_panel": { "default_path": "index.html" },
+  "options_page": "index.html",
+  "icons": {
+    "16": "mark16.png",
+    "32": "mark32.png",
+    "48": "mark48.png",
+    "128": "mark128.png"
+  },
+  "background": { "service_worker": "worker.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": ["https://novelai.net/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://novelai.net/*"],
+      "js": ["bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    }
+  ]
+}
