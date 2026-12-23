@@ -121,6 +121,7 @@ export async function verifyDav(
   dataURL,
   restart,
 ) {
+  await page.bringToFront();
   const { owner } = u;
   const call = (op, x = {}) =>
     panel.evaluate(
@@ -177,7 +178,7 @@ export async function verifyDav(
   await visit(path);
   const getPhotos = () =>
     [...fixture.files.entries()].filter(([p]) => p.endsWith(".png"));
-  for (let i = 0; i < 40 && getPhotos().length < 3; i++)
+  for (let i = 0; i < 100 && getPhotos().length < 3; i++)
     await page.waitForTimeout(200);
   await page.waitForTimeout(350);
   assert.equal(getPhotos().length, 3);
@@ -189,6 +190,7 @@ export async function verifyDav(
   );
   assert.equal(backlog.filter((j) => j.state === "done").length, 11);
   ({ page, panel } = await restart());
+  await page.bringToFront();
   assert.equal((await call("state")).owner, "local");
   await page.route(dataURL, (r) =>
     r.fulfill({
@@ -211,7 +213,7 @@ export async function verifyDav(
   assert.equal((await call("state")).jobs.length, 0);
   assert.equal(getPhotos().length, 3);
   await visit(dataURL);
-  for (let i = 0; i < 40 && getPhotos().length < 4; i++)
+  for (let i = 0; i < 100 && getPhotos().length < 4; i++)
     await page.waitForTimeout(200);
   await page.waitForTimeout(450);
   assert.equal(getPhotos().length, 4);
