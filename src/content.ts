@@ -45,11 +45,6 @@ function install() {
       const before = await capture(false).catch(() => undefined);
       if (before && owner) undoSnap = { owner, fields: before, at: Date.now() };
     },
-    onSaveAsSnippet: async (draft) => {
-      await api("quickSaveSnippet", { owner, ...draft });
-      note(`已保存词块「${draft.name}」`);
-      await form().catch(() => {});
-    },
     onNotice: (text) => note(text),
   });
   async function form() {
@@ -67,7 +62,6 @@ function install() {
     }
     owner = f.owner;
     local = mask && f.p ? { ...f.p, apply: mask } : f.p;
-    if (f.snippets) blocks.setLibrary(f.snippets);
     return { ...f, p: local };
   }
   async function set(p: Preset, ask: boolean) {
@@ -111,7 +105,7 @@ function install() {
           undoSnap = undefined;
           const errors = await restoreSnapshot(snap);
           if (errors.length) note("部分项未能恢复：" + errors.join("、"));
-          blocks.syncAllFromDom();
+          blocks.reset();
           return errors;
         } finally {
           running = false;
@@ -133,7 +127,6 @@ function install() {
               presetBlocks.positive,
               "replace",
               before?.prompt ?? "",
-              true,
             );
           }
           if (presetBlocks.negative) {
@@ -523,9 +516,6 @@ function install() {
   }
   const update = () => {
     void scan().catch(() => {});
-    if (isImagePage(location.pathname) && ready()) {
-      blocks.syncAllFromDom();
-    }
   };
   let queued = false;
   const isOwnMutation = (m: MutationRecord) => {

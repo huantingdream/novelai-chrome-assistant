@@ -1290,12 +1290,11 @@ try {
       /1\.1::watercolor, soft lighting::/,
     );
 
-    // v1.10.0 E2E: Unified in-page block-mode prompt editor replacing raw box visually
-    // (editable title + private note never sent to AI + inline prompt textarea + mute + weight + delete/undo + raw toggle)
+    // v1.11.0 E2E: Clean minimalist prompt cards (title top-left, copy + X top-right,
+    // prompt below; editing content auto-switches title to "自定义" & detaches from plugin;
+    // manual title edit; stale host cleanup; zero idle redraw; raw box toggle)
     await panel.getByRole("button", { name: "移出 少女主体" }).click();
     await panel.getByRole("button", { name: "移出 角色负面" }).click();
-    // Inject a stale leftover host (simulating extension reload without page refresh)
-    // and ensure importing cleans it up so strictly ONE host exists for positive.
     await page.evaluate(() => {
       const ghost = document.createElement("div");
       ghost.className = "nai-assistant-blocks-host";
@@ -1317,7 +1316,6 @@ try {
     );
     const blockHost = page.locator('[data-nai-blocks-slot="positive"]');
     await blockHost.waitFor();
-    // Native base prompt container is visually masked in unified block mode
     assert.equal(
       await page.evaluate(() =>
         document
@@ -1326,11 +1324,11 @@ try {
       ),
       "1",
     );
-    // Anti-jitter check: idle observer cycles must NOT destroy/recreate Shadow DOM nodes
+    // Zero idle redraw check (no background polling touching the cards)
     await page.evaluate(() => {
       const host = document.querySelector('[data-nai-blocks-slot="positive"]');
-      const shell = host?.shadowRoot?.querySelector(".shell");
-      if (shell) shell.__naiStableRef = "steady";
+      const stack = host?.shadowRoot?.querySelector(".stack");
+      if (stack) stack.__naiStableRef = "steady";
     });
     await page.waitForTimeout(900);
     assert.equal(
@@ -1338,47 +1336,32 @@ try {
         const host = document.querySelector(
           '[data-nai-blocks-slot="positive"]',
         );
-        return host?.shadowRoot?.querySelector(".shell")?.__naiStableRef;
+        return host?.shadowRoot?.querySelector(".stack")?.__naiStableRef;
       }),
       "steady",
     );
-    // Editable title, comment note, and direct prompt content live inside each block
+    // Top-left shows original snippet titles
     await blockHost.getByLabel("块标题 淡彩").waitFor();
     await blockHost.getByLabel("块标题 银发").waitFor();
-    await blockHost.getByLabel("块注释 淡彩").fill("暖色水彩注释绝不发给AI");
-    // Edit block prompt text directly inside the block and blur -> syncs to underlying ProseMirror without leaking note
+    // Editing content auto-switches imported title to "自定义" & detaches from plugin
     const styleTa = blockHost.getByLabel("块内容 淡彩");
     await styleTa.fill("watercolor, golden light");
+    assert.equal(
+      await blockHost.getByLabel("块标题 自定义").inputValue(),
+      "自定义",
+    );
+    // User can still manually rename the title afterwards
+    await blockHost.getByLabel("块标题 自定义").fill("暖色夕阳");
     await styleTa.blur();
     await page.waitForTimeout(150);
-    const liveAfterEdit = await readBlockLines(prompt);
-    assert.match(liveAfterEdit, /1\.1::watercolor, golden light::/);
-    assert.doesNotMatch(liveAfterEdit, /暖色水彩注释/);
-    // Mute 银发 -> disappears from ProseMirror while block stays visible & muted
-    await blockHost.getByRole("button", { name: "静音 银发" }).click();
+    assert.match(await readBlockLines(prompt), /watercolor, golden light/);
+    assert.doesNotMatch(await readBlockLines(prompt), /暖色夕阳/);
+    // Top-right Copy button & X delete button work cleanly
+    await blockHost.getByRole("button", { name: "复制 银发" }).waitFor();
+    await blockHost.getByRole("button", { name: "删除 银发" }).click();
     await page.waitForTimeout(150);
     assert.doesNotMatch(await readBlockLines(prompt), /silver hair/);
-    await blockHost.getByRole("button", { name: "启用 银发" }).click();
-    await page.waitForTimeout(150);
-    assert.match(await readBlockLines(prompt), /silver hair/);
-    // Weight stepper +0.1 (1.1 -> 1.2)
-    await blockHost.getByRole("button", { name: "增加块权重 淡彩" }).click();
-    await page.waitForTimeout(150);
-    assert.match(
-      await readBlockLines(prompt),
-      /1\.2::watercolor, golden light::/,
-    );
-    // Delete block directly and restore via in-page Undo
-    await blockHost.getByRole("button", { name: "删除 淡彩" }).click();
-    await page.waitForTimeout(150);
-    assert.doesNotMatch(await readBlockLines(prompt), /watercolor/);
-    await blockHost.getByRole("button", { name: "↩ 撤销" }).click();
-    await page.waitForTimeout(150);
-    assert.match(
-      await readBlockLines(prompt),
-      /1\.2::watercolor, golden light::/,
-    );
-    // Toggle back to raw ProseMirror box (unmasks native container) and back to unified block mode
+    // Toggle raw box and back
     await blockHost.getByRole("button", { name: "原版框" }).click();
     assert.equal(
       await page.evaluate(() =>
@@ -1388,7 +1371,7 @@ try {
       ),
       null,
     );
-    await blockHost.getByRole("button", { name: "切换积木输入框" }).click();
+    await blockHost.getByRole("button", { name: "切回块视图" }).click();
     assert.equal(
       await page.evaluate(() =>
         document
@@ -1401,7 +1384,7 @@ try {
     await fillRawPrompt("keep this draft");
     await panel.bringToFront();
     console.log(
-      "v1.10.0 unified block-mode prompt editor (raw masking, editable title/note, inline edit, mute, weight, delete/undo, raw toggle) OK",
+      "v1.11.0 clean minimalist prompt cards (title, auto-custom on edit, copy, X delete, zero polling) OK",
     );
 
     // Verify 320px narrow viewport has zero horizontal overflow

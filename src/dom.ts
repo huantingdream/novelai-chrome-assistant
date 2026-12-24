@@ -778,8 +778,16 @@ export function readSlotText(slot: VisibleSlot): string {
 }
 
 export function writeSlotText(slot: VisibleSlot, text: string): boolean {
-  // Preserve scroll positions across window and any scrollable ancestors so
-  // background writes to a masked ProseMirror never cause viewport jitter.
+  // Preserve active focus (piercing Shadow DOM) and scroll positions so
+  // background writes to a masked ProseMirror never steal focus from another
+  // block's title/textarea or cause viewport jitter.
+  let prevFocus: HTMLElement | null =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+  while (prevFocus?.shadowRoot?.activeElement instanceof HTMLElement) {
+    prevFocus = prevFocus.shadowRoot.activeElement;
+  }
   const winX = window.scrollX;
   const winY = window.scrollY;
   const scrollers: { el: HTMLElement; top: number; left: number }[] = [];
@@ -791,6 +799,9 @@ export function writeSlotText(slot: VisibleSlot, text: string): boolean {
     p = p.parentElement;
   }
   const ok = write(slot.editor, text);
+  if (prevFocus && prevFocus.isConnected && prevFocus !== slot.editor) {
+    prevFocus.focus({ preventScroll: true });
+  }
   for (const s of scrollers) {
     if (s.el.scrollTop !== s.top) s.el.scrollTop = s.top;
     if (s.el.scrollLeft !== s.left) s.el.scrollLeft = s.left;
