@@ -84,15 +84,18 @@
 
 ## 直传 Google Drive
 
-在设置中点击「连接 Google Drive」并确认 Google 授权。检查显示的 Google 账号和云端文件夹，然后在全局归档或单套预设里勾选「Google Drive」并保存。已授权的图片由扩展直接上传。测试模式只允许 Google Cloud 中登记的测试账号登录。
+默认构建与 GitHub Release 包均内置公开固定的扩展公钥（固定扩展 ID），**不包含任何个人 Google OAuth 客户端 ID**，所有人使用完全一致的免重编 Web OAuth 流程：
+
+1. 在「设置 → 同步 → Google Drive 直传与云盘」复制面板显示的固定回调地址 `https://<扩展ID>.chromiumapp.org/oauth2`。
+2. 在你自己的 Google Cloud 项目中启用 Google Drive API，创建类型为 **「Web 应用」** 的 OAuth 2.0 客户端，将上述回调地址填入「已获授权的重定向 URI」（由于扩展 ID 固定，多台电脑或后续更新插件均无需再次修改回调地址）。
+3. 将得到的公开客户端 ID（`*.apps.googleusercontent.com`）粘贴到设置页并点击「保存客户端 ID」，随后点击「连接 Google Drive」按需授予 `googleapis.com` 访问权限并完成 Google 授权（切勿填入任何客户端密钥或访问令牌）。
+4. 检查显示的 Google 账号和云端文件夹，然后在全局归档或单套预设里勾选「Google Drive」并保存。已授权的图片由扩展直接上传。若 OAuth 同意屏幕处于测试模式，请将你自己的 Google 账号加入测试用户列表。
 
 - 对每个 NovelAI 账号创建独立子目录 `NovelAI/<账号摘要前缀>/`，下方沿用预设模板。在设置中点击「打开归档目录」可在网页查看文件。
 - 仅申请 [drive.file 范围](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)，用于管理此应用创建或用户明确选择的文件。扩展直接调用 Drive API，无需本机同步客户端或中转服务器。原图可能包含提示词等元数据。预设和统计需在「跨设备同步」另行开启。
 - [预分配文件 ID](https://developers.google.com/workspace/drive/api/guides/create-file) 用于避免中断后反复上传。上传后检查文件大小、目录和服务端提供的校验值。账号变化会暂停，授权失效时请重新连接。点击「断开连接」停止后续上传，已上传的文件不受影响。也可以在 [Google 账号](https://myaccount.google.com/connections) 撤销授权。
-- 若使用的构建未内置 Google 客户端 ID，无需重新编译源码：直接在「设置 → Google Drive 直传与云盘」复制面板显示的 `https://<扩展ID>.chromiumapp.org/oauth2` 回调地址，在自己的 Google Cloud 项目创建类型为「Web 应用」的 OAuth 客户端并填入该重定向 URI，然后将公开客户端 ID 粘贴到设置页保存即可直接登录（按需动态申请 `googleapis.com` 访问权限）。也可保留传统的 `google-client.local` / `NAI_GOOGLE_CLIENT_ID` 构建注入方式以使用 `chrome.identity.getAuthToken` 原生一键授权。切勿填入任何客户端密钥或访问令牌。
-- 应用使用 Chrome Identity 管理访问令牌。客户端 ID 会写入本机构建的 manifest，公开仓库不包含个人客户端信息。无客户端 ID 构建不申请 Google API 主机权限。
-
-要自行构建固定 ID 包，请参考 [Chrome 的 manifest.key 文档](https://developer.chrome.com/docs/extensions/reference/manifest/key)。用单独的 Chrome OAuth 客户端绑定固定 ID。将 `key`（Base64 公钥）与 `client_id`（对应的公开客户端 ID）作为 JSON 对象保存在未入库的 `google-portable.local`，执行 `NAI_PORTABLE=1 NAI_OUT=build-test/portable npm run package`。不要在该文件或安装包中放入任何私钥。请勿直接替换一个使用其他 ID 的已安装扩展，先导出备份。
+- 插件更新时（覆盖原目录并点击「重新加载」），已保存的客户端 ID、回调地址与接口权限全部保留，**无需重新配置**；Web OAuth 访问令牌仅保存在浏览器会话中，重启浏览器或会话过期后偶尔提示重新连接时，只需在设置页点击「重新连接」即可（自动恢复云盘同步）。
+- 公开构建默认不申请 Google API 静态主机权限，也不包含任何个人 OAuth 配置。如需为私有环境或 Chrome Web Store 构建变体，可按需使用环境变量：`NAI_STRIP_KEY=1` 去除 `manifest.key`（用于商店上传）；`NAI_GOOGLE_CLIENT_ID=<id>` 可选注入 Chrome 扩展内置 OAuth 客户端 ID。切勿在公开仓库或安装包中放入任何私钥、客户端密钥或访问令牌。
 
 ## 配置 WebDAV
 

@@ -245,32 +245,21 @@ for (const s of [16, 32, 48, 128]) {
   );
 }
 
-const portable =
-  process.env.NAI_PORTABLE === "1"
-    ? JSON.parse(await readFile("google-portable.local", "utf8"))
-    : undefined;
-if (
-  portable &&
-  (!portable.client_id ||
-    !/^([A-Za-z0-9+/]{4}){20,}(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-      portable.key,
-    ))
-)
-  throw Error("Invalid portable Chrome configuration");
-const client =
-  portable?.client_id ||
-  process.env.NAI_GOOGLE_CLIENT_ID ||
-  (await readFile("google-client.local", "utf8").catch(() => "")).trim();
-if (client) {
-  if (!/^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(client))
-    throw Error("Invalid Google Chrome extension client ID");
-  const path = outDir + "/manifest.json";
-  const m = JSON.parse(await readFile(path, "utf8"));
-  if (portable) m.key = portable.key;
-  m.oauth2 = {
-    client_id: client,
-    scopes: ["https://www.googleapis.com/auth/drive.file"],
-  };
-  m.host_permissions.push("https://www.googleapis.com/*");
-  await writeFile(path, JSON.stringify(m, null, 2));
+const manifestPath = outDir + "/manifest.json";
+const stripKey = process.env.NAI_STRIP_KEY === "1";
+const client = (process.env.NAI_GOOGLE_CLIENT_ID || "").trim();
+if (stripKey || client) {
+  const m = JSON.parse(await readFile(manifestPath, "utf8"));
+  if (stripKey) delete m.key;
+  if (client) {
+    if (!/^\d+-[a-z0-9-]+\.apps\.googleusercontent\.com$/i.test(client))
+      throw Error("Invalid Google Chrome extension client ID");
+    m.oauth2 = {
+      client_id: client,
+      scopes: ["https://www.googleapis.com/auth/drive.file"],
+    };
+    if (!m.host_permissions.includes("https://www.googleapis.com/*"))
+      m.host_permissions.push("https://www.googleapis.com/*");
+  }
+  await writeFile(manifestPath, JSON.stringify(m, null, 2));
 }

@@ -88,7 +88,10 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         !!m.disconnect,
         !!m.switchAccount,
       );
-      if (!m.disconnect) void drain(true);
+      if (!m.disconnect) {
+        void drain(true);
+        void syncDrive(true, owner);
+      }
       return value;
     }
     if (m.op === "state") {

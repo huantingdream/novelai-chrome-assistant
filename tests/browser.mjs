@@ -1552,6 +1552,13 @@ try {
       .getByRole("status")
       .filter({ hasText: "Chrome 云端已是最新" })
       .waitFor();
+    const initialDriveCfg = (await state()).driveConfig;
+    assert.equal(initialDriveCfg.builtinClient, false);
+    assert.equal(initialDriveCfg.mode, "none");
+    assert.equal(
+      initialDriveCfg.redirectUri,
+      "https://" + new URL(sw.url()).host + ".chromiumapp.org/oauth2",
+    );
     await assert.rejects(() =>
       send("setDriveClient", { clientId: "invalid-client" }),
     );
@@ -1560,6 +1567,7 @@ try {
     });
     assert.equal((await state()).driveConfig.mode, "custom");
     await send("setDriveClient", { clientId: "" });
+    assert.equal((await state()).driveConfig.mode, "none");
     await snap(panel, "settings-m3");
     console.log(
       "tab-scoped sidePanel, Chrome native sync and zero-rebuild custom Drive client config OK",

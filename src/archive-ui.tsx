@@ -304,19 +304,30 @@ function DriveCard({ state, run }: Props) {
   return (
     <section className="google-card">
       <div className="row">
-        <span className={"google-badge" + (drive?.enabled ? " mint" : "")}>
+        <span
+          className={
+            "google-badge" + (drive?.enabled && readyToConnect ? " mint" : "")
+          }
+        >
           <Cloud />
         </span>
         <div className="grow">
           <h3>Google Drive 直传与云盘</h3>
           <small>
-            {drive?.enabled
+            {drive?.enabled && readyToConnect
               ? `${drive.display} · 已授权专属归档目录`
-              : "原图自动上传与全量预设/统计同步（drive.file）"}
+              : drive?.enabled
+                ? `${drive.display} · 填入 Web 客户端 ID 后点击重新连接即可恢复`
+                : "原图自动上传与全量预设/统计同步（drive.file）"}
           </small>
         </div>
-        <span className={"tag-pill " + (drive?.enabled ? "mint" : "")}>
-          {drive?.enabled ? "已连接" : "未连接"}
+        <span
+          className={
+            "tag-pill " +
+            (drive?.enabled ? (readyToConnect ? "mint" : "amber") : "")
+          }
+        >
+          {drive?.enabled ? (readyToConnect ? "已连接" : "待配置") : "未连接"}
         </span>
       </div>
 
@@ -328,8 +339,9 @@ function DriveCard({ state, run }: Props) {
       ) : !readyToConnect ? (
         <>
           <small style={{ marginTop: 8 }}>
-            未内置客户端 ID；填入 Web 客户端 ID
-            即可直接登录（仅同步预设可直接用上方 Chrome 云同步）：
+            {drive?.enabled
+              ? "已切回通用 Web OAuth 模式；填入你的 Web 客户端 ID 保存后点击「重新连接」即可无缝续接原归档目录（同 Google Cloud 项目）："
+              : "填入你自己的 Google Web OAuth 客户端 ID 即可直接登录，更新插件无需重配（仅同步预设可直接用上方 Chrome 云同步）："}
           </small>
           {CustomClientForm}
         </>

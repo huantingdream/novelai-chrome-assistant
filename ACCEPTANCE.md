@@ -1,3 +1,9 @@
+# 1.11.2 验收记录
+
+- **统一公开 Release 与本机为「固定公开 `key` + 通用 Web OAuth」**：将公开 RSA `key` 写入 `public/manifest.json` 固定扩展 ID，彻底移除 `scripts/build.mjs` 对本地 `google-client.local` / `google-portable.local` 的隐式 `oauth2` 注入（仅保留显式 `NAI_STRIP_KEY=1` 与 `NAI_GOOGLE_CLIENT_ID` 可选开关），使本机 `dist/`、GitHub 源码构建与公开 Release 包完全一致；无需内置任何个人 OAuth 客户端，同时保证跨电脑 Chrome 原生同步互通、Web OAuth 回调地址稳定、插件覆盖更新免重配。
+- **平滑过渡提示与重连自动恢复同步**：`src/archive-ui.tsx` 在已有旧连接但未配置 Web 客户端 ID 时显示「待配置」标签并给出原目录无缝衔接指引；`src/worker.ts` 在重新连接 Google Drive 成功后同步调用 `syncDrive(true)` 自动清除暂停状态并恢复云盘数据同步。
+- **自动化验证**：类型检查（`npm run check`）、75 项单元测试及隔离 Chrome 端到端回归（携带 `EXPECT_EXT_ID` 验证默认无参构建固定 ID、验证 `driveConfig.builtinClient === false` / `mode === "none"` / 固定回调地址及自定义 Web Client ID 保存与清除，加跑 `TEST_DAV=1`）全部通过。未触碰用户网页草稿与真实云端数据。
+
 # 1.11.1 验收记录
 
 - **修复紧凑胶囊词块无法删除并补齐编辑页删除入口**：为 `.snippet-chip-item` 补齐 `×` 删除按钮（支持 7 秒 Toast「撤销」恢复，并同步清理已选拼装与临时权重），并在「多选拼装」模式的胶囊右侧增加一键「直接放入页面」按钮；同时在「编辑词块」页底部补充「删除词块」按钮。
