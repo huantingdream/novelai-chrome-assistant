@@ -774,7 +774,12 @@ function App() {
     <main>
       <header className="topbar">
         <div className="brand">
-          <img className="brand-icon" width="28" height="28" src="mark32.png" />
+          <img
+            className="brand-icon"
+            width="28"
+            height="28"
+            src="mark128.png"
+          />
           <div className="brand-text">
             <strong>绘图助手</strong>
             <small>NovelAI Studio</small>
