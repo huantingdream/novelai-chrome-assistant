@@ -30,6 +30,7 @@ EXT_DIR=build-test/dev npm run e2e
 - 如未安装 Playwright Chromium，使用 `npx playwright install chromium` 或设置 `CHROME_BIN` 指向 Chrome for Testing 可执行文件。涉及存储、账号、队列或同步时加跑 `EXT_DIR=build-test/dev TEST_DAV=1 npm run e2e`，需要 OpenSSL。
 - 使用现有 Prettier 格式，只格式化改动文件。新增行为附回归测试。交付说明区分单测、模拟接口、隔离 Chrome 和真实账号结果，列出未验证项。
 - 发布时同步修改 `package.json`、`package-lock.json` 和 `public/manifest.json` 的版本。检查权限差异、客户端配置、打包清单和升级路径。普通包与固定 ID 包的区别见交接文档。
+- **验收通过后自动发布到本机目录**：测试阶段始终先用 `NAI_OUT=build-test/dev` 隔离验证，不要把未通过测试的半成品写入 `dist/`；但完成功能/修复、版本号同步且全部检查与 E2E 回归通过后，若当前开发机存在 `HANDOFF.local.md` 中的本机更新流程及构建配置，直接自动执行固定 ID 构建以更新 `dist/` 并生成对应版本的 `releases/*-portable.zip`（无需每次向用户二次询问），并在交付说明中提示用户到 `chrome://extensions/` 点击重新加载。
 
 ## Git 与收尾
 
