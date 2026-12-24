@@ -1,9 +1,12 @@
 import { PromptTools } from "./prompt-ui.tsx";
+import { PromptBar } from "./prompt-bar.tsx";
+import { PositionGrid } from "./position-grid.tsx";
+import { PngImportPanel } from "./png-import-ui.tsx";
 import { SnippetWorkbench } from "./snippets-ui.tsx";
 import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
 import { LocalSettings, Tasks } from "./archive-ui.tsx";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Sparkles,
@@ -31,6 +34,9 @@ import {
   List,
   LayoutGrid,
   ArrowUpDown,
+  ImageUp,
+  Palette,
+  Undo2,
 } from "lucide-react";
 import { api, page, type State } from "./client.ts";
 import {
@@ -52,6 +58,38 @@ import {
 } from "./model.ts";
 import { lifetime, stamp } from "./time.ts";
 import "./style.css";
+
+export type ThemeId = "nai" | "dark" | "light";
+export const THEMES: { id: ThemeId; label: string }[] = [
+  { id: "nai", label: "NovelAI 靛金" },
+  { id: "dark", label: "Material 暗色" },
+  { id: "light", label: "柔和浅色" },
+];
+const THEME_KEY = "nai-theme";
+
+export function loadTheme(): ThemeId {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    if (v === "nai" || v === "dark" || v === "light") return v;
+  } catch {}
+  return "nai";
+}
+
+export function applyTheme(theme: ThemeId) {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem(THEME_KEY, theme);
+  } catch {}
+}
+
+export interface ToastNotice {
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+}
+
+export type RunResult = string | ToastNotice | void;
+export type Run = (fn: () => Promise<RunResult>) => void;
 
 export const readyTargets = (
   state?: State,
@@ -177,12 +215,35 @@ function Editor({
   }, []);
   const [p, set] = useState<Preset>(init),
     f = p.values;
+  const textRefs = useRef<Partial<Record<Key, HTMLTextAreaElement | null>>>({});
   const patch = (x: Partial<Fields>) =>
     set(
       positive.some((k) => k in x)
         ? editParts(p, x)
         : { ...p, values: { ...f, ...x } },
     );
+  const savePreset = () =>
+    run(async () => {
+      if (!p.name.trim()) throw Error("请填写预设名称");
+      if (!p.saved.length) throw Error("至少保存一个字段");
+      const saved = snapshot(p);
+      await api("save", { p: saved, owner: state.owner });
+      close();
+      return "预设已保存";
+    });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        savePreset();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   const roleFields = p.saved.some((k) =>
     ["roles", "roleUC", "positions"].includes(k),
   );
@@ -196,7 +257,7 @@ function Editor({
   }
   return (
     <>
-      <div className="row editor-bar">
+      <div className="row editor-bar sticky-bar">
         <button className="icon" aria-label="返回预设列表" onClick={close}>
           <ChevronLeft />
         </button>
@@ -204,16 +265,8 @@ function Editor({
         <span className="spacer" />
         <button
           className="primary"
-          onClick={() =>
-            run(async () => {
-              if (!p.name.trim()) throw Error("请填写预设名称");
-              if (!p.saved.length) throw Error("至少保存一个字段");
-              const saved = snapshot(p);
-              await api("save", { p: saved, owner: state.owner });
-              close();
-              return "预设已保存";
-            })
-          }
+          title="保存预设（Cmd / Ctrl + S）"
+          onClick={savePreset}
         >
           <Check />
           保存预设
@@ -388,19 +441,34 @@ function Editor({
                     />
                   </div>
                   {canEdit && isMultiline && (
-                    <textarea
-                      aria-label={labels[k]}
-                      rows={k === "prompt" ? 3 : 2}
-                      placeholder={
-                        k === "style"
-                          ? "如 watercolor, anime style"
-                          : k === "quality"
-                            ? "如 best quality, very aesthetic"
-                            : undefined
-                      }
-                      value={f[k]}
-                      onChange={(e) => patch({ [k]: e.target.value })}
-                    />
+                    <>
+                      <PromptBar
+                        compact
+                        value={f[k]}
+                        onChange={(next) => patch({ [k]: next })}
+                        textareaRef={{
+                          get current() {
+                            return textRefs.current[k] ?? null;
+                          },
+                        }}
+                      />
+                      <textarea
+                        ref={(el) => {
+                          textRefs.current[k] = el;
+                        }}
+                        aria-label={labels[k]}
+                        rows={k === "prompt" ? 3 : 2}
+                        placeholder={
+                          k === "style"
+                            ? "如 watercolor, anime style"
+                            : k === "quality"
+                              ? "如 best quality, very aesthetic"
+                              : undefined
+                        }
+                        value={f[k]}
+                        onChange={(e) => patch({ [k]: e.target.value })}
+                      />
+                    </>
                   )}
                 </div>
               );
@@ -420,8 +488,14 @@ function Editor({
               checked={f.custom}
               onChange={(e) => patch({ custom: e.target.checked })}
             />
-            自定义位置（画布百分比坐标）
+            自定义位置（5×5 画布网格 / 百分比坐标）
           </label>
+          {p.saved.includes("positions") && f.custom && f.roles.length > 0 && (
+            <PositionGrid
+              roles={f.roles}
+              onMove={(idx, x, y) => changeRole(idx, { x, y })}
+            />
+          )}
           {f.roles.map((r, i) => (
             <article key={i}>
               <div className="row">
@@ -532,7 +606,6 @@ function Editor({
   );
 }
 
-export type Run = (fn: () => Promise<string | void>) => void;
 function FieldChoice({
   p,
   submit,
@@ -617,7 +690,13 @@ function savePref(key: string, value: string) {
 function App() {
   const [state, setState] = useState<State>(),
     [editing, setEdit] = useState<Draft>(),
-    [toast, show] = useState(""),
+    [pngImport, setPngImport] = useState(false),
+    [toast, show] = useState<ToastNotice | null>(null),
+    [theme, setTheme] = useState<ThemeId>(() => {
+      const init = loadTheme();
+      applyTheme(init);
+      return init;
+    }),
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
     [presetView, setPresetView] = useState<"presets" | "snippets">("presets"),
     [query, setQuery] = useState(""),
@@ -630,12 +709,23 @@ function App() {
     ),
     [expandedId, setExpandedId] = useState<string>(""),
     [busy, setBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const changeTheme = (next: ThemeId) => {
+    setTheme(next);
+    applyTheme(next);
+  };
+  const cycleTheme = () => {
+    const idx = THEMES.findIndex((t) => t.id === theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    changeTheme(next.id);
+    show({ text: `已切换外观：${next.label}` });
+  };
   const refresh = async () => setState(await api("state"));
   useEffect(() => {
     void api("attach")
       .catch(() => {})
       .then(refresh)
-      .catch((e) => show(e.message));
+      .catch((e) => show({ text: e.message }));
     const refreshMeter = (m: any) => {
       if (m.op === "updated") void refresh().catch(() => {});
     };
@@ -650,15 +740,36 @@ function App() {
   }, []);
   useEffect(() => {
     if (toast) {
-      const t = setTimeout(() => show(""), 5200);
+      const t = setTimeout(() => show(null), toast.actionLabel ? 7200 : 5200);
       return () => clearTimeout(t);
     }
   }, [toast]);
   useEffect(() => {
     setEdit(undefined);
+    setPngImport(false);
     setActiveGroup("all");
     setExpandedId("");
   }, [state?.owner]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || pngImport || tab !== 0 || presetView !== "presets") return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (e.key === "/" && !inInput && searchRef.current) {
+        e.preventDefault();
+        searchRef.current.focus();
+      } else if (e.key === "Escape" && query) {
+        setQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, pngImport, tab, presetView, query]);
   const items: Preset[] = state?.items ?? [];
   const groups = useMemo(() => {
     const seen = new Set<string>();
@@ -692,16 +803,19 @@ function App() {
     try {
       const msg = await fn();
       await refresh();
-      if (msg) show(msg);
+      if (typeof msg === "string" && msg) show({ text: msg });
+      else if (msg && typeof msg === "object" && msg.text) show(msg);
     } catch (e) {
-      show(e instanceof Error ? e.message : "操作失败");
+      show({ text: e instanceof Error ? e.message : "操作失败" });
     } finally {
       setBusy(false);
     }
   };
   if (!state)
     return (
-      <main className="loading-screen">{toast || "正在打开绘图助手…"}</main>
+      <main className="loading-screen">
+        {toast?.text || "正在打开绘图助手…"}
+      </main>
     );
   const { owner, selected } = state;
   const pendingTasks =
@@ -726,6 +840,32 @@ function App() {
         p: { ...p, pinned: !p.pinned },
       });
       return p.pinned ? `已取消置顶「${p.name}」` : `已置顶「${p.name}」`;
+    });
+  const deletePreset = (p: Preset) =>
+    run(async () => {
+      const u = await api<{ items: Preset[] }>("save", {
+        owner,
+        p: { ...p, deleted: true },
+      });
+      const deletedRow = u?.items?.find((x) => x.id === p.id);
+      return {
+        text: `已删除预设「${p.name}」`,
+        actionLabel: "撤销",
+        onAction: () =>
+          run(async () => {
+            if (!deletedRow) throw Error("无法恢复该预设");
+            await api("save", {
+              owner,
+              p: {
+                ...p,
+                rev: deletedRow.rev,
+                history: deletedRow.history,
+                deleted: undefined,
+              },
+            });
+            return `已恢复预设「${p.name}」`;
+          }),
+      };
     });
   const q = query.trim().toLowerCase();
   const visibleItems = items
@@ -760,18 +900,30 @@ function App() {
     });
   const selectedPreset = items.find((p) => p.id === selected);
   const showGroupBar = groups.length > 0 || pinnedCount > 0;
+  const undoPageWrite = () =>
+    run(async () => {
+      const errors = await page<string[]>("undo", { owner });
+      return errors?.length
+        ? "部分项未能恢复：" + errors.join("、")
+        : "已撤回刚才的页面写入";
+    });
   const apply = (p: Preset | null, partial = false) =>
     run(async () => {
       const errors = await page("apply", { p, owner, partial });
       await api("select", { id: p?.id ?? "", owner });
-      return errors?.length
-        ? "未应用：" + errors.join("、")
-        : p
-          ? "已应用「" + p.name + "」"
-          : "已停用自动套用";
+      if (errors?.length) return "未应用：" + errors.join("、");
+      if (!p) return "已停用自动套用";
+      return {
+        text: "已应用「" + p.name + "」",
+        actionLabel: "撤回",
+        onAction: undoPageWrite,
+      };
     });
+  const currentThemeLabel =
+    THEMES.find((t) => t.id === theme)?.label ?? "NovelAI 靛金";
   return (
     <main>
+      {busy && <div className="busy-bar" aria-hidden="true" />}
       <header className="topbar">
         <div className="brand">
           <img
@@ -787,10 +939,19 @@ function App() {
         </div>
         <div className="topbar-actions">
           <button
+            className="icon theme-btn"
+            aria-label="切换外观主题"
+            title={`外观：${currentThemeLabel}（点击切换）`}
+            onClick={cycleTheme}
+          >
+            <Palette />
+          </button>
+          <button
             className="status-pill"
             title="查看账号与实时余额"
             onClick={() => {
               setEdit(undefined);
+              setPngImport(false);
               setTab(1);
             }}
           >
@@ -811,12 +972,36 @@ function App() {
         </div>
       </header>
       {toast && (
-        <button className="toast" role="status" onClick={() => show("")}>
-          <span>{toast}</span>
-          <X aria-hidden="true" />
-        </button>
+        <div className="toast" role="status">
+          <span className="toast-text">{toast.text}</span>
+          {toast.actionLabel && toast.onAction && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                const fn = toast.onAction!;
+                show(null);
+                void fn();
+              }}
+            >
+              <Undo2 />
+              {toast.actionLabel}
+            </button>
+          )}
+          <button
+            type="button"
+            className="toast-close"
+            aria-label="关闭提示"
+            onClick={() => show(null)}
+          >
+            <X aria-hidden="true" />
+          </button>
+        </div>
       )}
-      <fieldset disabled={busy}>
+      <fieldset
+        className={"app-body" + (busy ? " is-busy" : "")}
+        disabled={busy}
+      >
         {editing ? (
           <Editor
             init={editing}
@@ -824,6 +1009,22 @@ function App() {
             close={() => setEdit(undefined)}
             run={run}
             state={state}
+          />
+        ) : pngImport ? (
+          <PngImportPanel
+            close={() => setPngImport(false)}
+            run={run}
+            onCreatePreset={(draft) => {
+              setPngImport(false);
+              setEdit({ ...draft, imported: true });
+            }}
+            onSaveSnippet={async (draft) => {
+              await api("saveSnippet", { owner, s: draft });
+            }}
+            onApplyPreset={(p, partial) => {
+              setPngImport(false);
+              apply(p, partial);
+            }}
           />
         ) : (
           <>
@@ -930,6 +1131,14 @@ function App() {
                       )}
                       <button
                         className="icon"
+                        aria-label="读图导参"
+                        title="从 NovelAI 原图提取提示词与参数"
+                        onClick={() => setPngImport(true)}
+                      >
+                        <ImageUp />
+                      </button>
+                      <button
+                        className="icon"
                         title="新建空白预设"
                         onClick={() => setEdit(fresh())}
                       >
@@ -973,8 +1182,9 @@ function App() {
                       <div className="search-box">
                         <Search />
                         <input
+                          ref={searchRef}
                           aria-label="搜索预设"
-                          placeholder="搜索预设名称、分组或提示词…"
+                          placeholder="搜索预设名称、分组或提示词… (按 / 聚焦)"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -1218,16 +1428,8 @@ function App() {
                                     <span className="spacer" />
                                     <button
                                       className="icon danger"
-                                      title="删除"
-                                      onClick={() => {
-                                        if (confirm("删除「" + p.name + "」？"))
-                                          run(async () => {
-                                            await api("save", {
-                                              owner,
-                                              p: { ...p, deleted: true },
-                                            });
-                                          });
-                                      }}
+                                      title="删除（支持撤销）"
+                                      onClick={() => deletePreset(p)}
                                     >
                                       <Trash2 />
                                     </button>
@@ -1331,16 +1533,8 @@ function App() {
                                 </button>
                                 <button
                                   className="icon danger"
-                                  title="删除"
-                                  onClick={() => {
-                                    if (confirm("删除「" + p.name + "」？"))
-                                      run(async () => {
-                                        await api("save", {
-                                          owner,
-                                          p: { ...p, deleted: true },
-                                        });
-                                      });
-                                  }}
+                                  title="删除（支持撤销）"
+                                  onClick={() => deletePreset(p)}
                                 >
                                   <Trash2 />
                                 </button>
@@ -1447,6 +1641,8 @@ function App() {
                 key={owner + state.settings.rev}
                 state={state}
                 run={run}
+                theme={theme}
+                onThemeChange={changeTheme}
               />
             )}
           </>

@@ -11,8 +11,9 @@ import {
   capture,
   generate,
   clearComposition,
+  restoreSnapshot,
 } from "./dom.ts";
-import type { Form, Preset } from "./model.ts";
+import type { Fields, Form, Preset } from "./model.ts";
 import { api } from "./client.ts";
 function install() {
   const key = Symbol.for("nai-studio-content/2");
@@ -27,7 +28,8 @@ function install() {
     local: Preset | null | undefined,
     mask: Preset["apply"] | undefined,
     owner = "",
-    lastRoute = "";
+    lastRoute = "",
+    undoSnap: { owner: string; fields: Fields; at: number } | undefined;
   function note(text: string) {
     const el = document.createElement("div");
     el.textContent = text;
@@ -43,6 +45,7 @@ function install() {
     if (owner && owner !== f.owner) {
       local = undefined;
       mask = undefined;
+      undoSnap = undefined;
       f = await api<Form>("form");
       clearComposition();
       loaded = false;
@@ -79,17 +82,40 @@ function install() {
       const f = await form();
       if (m.owner && m.owner !== f.owner) throw Error("账号已切换");
       if (m.op === "read") return capture();
+      if (m.op === "undo") {
+        if (!undoSnap || undoSnap.owner !== f.owner)
+          throw Error("当前没有可撤回的页面写入记录");
+        if (running) throw Error("请等待当前操作完成");
+        running = true;
+        try {
+          const snap = undoSnap.fields;
+          undoSnap = undefined;
+          const errors = await restoreSnapshot(snap);
+          if (errors.length) note("部分项未能恢复：" + errors.join("、"));
+          return errors;
+        } finally {
+          running = false;
+        }
+      }
       if (m.op === "apply") {
         mask = m.partial ? m.p?.apply : undefined;
         local = m.p;
         loaded = true;
-        if (local) return set(local, f.prefs.policy.model === "ask");
+        if (local) {
+          const before = await capture(false).catch(() => undefined);
+          if (before)
+            undoSnap = { owner: f.owner, fields: before, at: Date.now() };
+          return set(local, f.prefs.policy.model === "ask");
+        }
         clearComposition();
       }
       if (m.op === "applySnippets") {
         if (running) throw Error("请等待当前应用完成");
         running = true;
         try {
+          const before = await capture(false).catch(() => undefined);
+          if (before)
+            undoSnap = { owner: f.owner, fields: before, at: Date.now() };
           const errors = await applyPromptParts({
             positive: typeof m.positive === "string" ? m.positive : "",
             negative: typeof m.negative === "string" ? m.negative : "",
@@ -211,6 +237,7 @@ function install() {
         loaded = false;
         local = undefined;
         mask = undefined;
+        undoSnap = undefined;
         owner = "";
         clearComposition();
       }

@@ -20,7 +20,7 @@ import {
   type User,
 } from "../src/db.ts";
 import { merge, resolveVersion } from "../src/merge.ts";
-import { syncData } from "../src/drive-data.ts";
+import { syncData, redactSnippet } from "../src/drive-data.ts";
 import { backup, readBackup, prepareImport } from "../src/transfer.ts";
 
 const owner = "b".repeat(32);
@@ -375,4 +375,31 @@ test("snippet subgroups support hierarchy, rename/merge, safe dissolve, tombston
   assert.equal(imported.snippetSkipped, 1);
   assert.equal(imported.snippetAdded, 1);
   assert.equal(imported.next.snippets?.length, 2);
+});
+
+test("assembleSnippets applies temporary per-snippet weights and snippet pinned flags redact cleanly", () => {
+  const s1 = {
+    ...freshSnippet("画风", "positive"),
+    name: "水彩",
+    content: "watercolor",
+    pinned: true,
+  };
+  const s2 = {
+    ...freshSnippet("主体", "positive"),
+    name: "银发",
+    content: "silver hair",
+  };
+  const weighted = assembleSnippets([s1.id, s2.id], [s1, s2], {
+    [s1.id]: 1.2,
+    [s2.id]: 1.0,
+  });
+  assert.equal(weighted.positive, "1.2::watercolor::,\nsilver hair");
+
+  const draft = presetFromAssembly(weighted, "加权预设", { [s1.id]: 1.2 });
+  assert.equal(draft.values.style, "1.2::watercolor::");
+  assert.equal(draft.values.prompt, "silver hair");
+
+  const redacted = redactSnippet({ ...s1, deleted: true });
+  assert.equal(redacted.pinned, undefined);
+  assert.equal(redacted.content, "");
 });

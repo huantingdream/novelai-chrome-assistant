@@ -111,6 +111,7 @@ export const snippet = z.object({
   subgroup: z.string().trim().max(40).optional(),
   target: snippetTarget,
   content: text,
+  pinned: z.boolean().optional(),
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
   deleted: z.boolean().optional(),

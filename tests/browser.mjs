@@ -1132,7 +1132,165 @@ try {
     await groupBar.getByRole("button", { name: /常用组/ }).click();
     assert.equal(await panel.locator(".preset-row-card").count(), 2);
     await groupBar.getByRole("button", { name: /全部/ }).click();
+
+    // v1.8.0 E2E: theme switching, undo page write, undoable preset deletion,
+    // PNG metadata import -> 5x5 position grid, snippet compact chips + weight + sticky dock
+    assert.equal(
+      await panel.evaluate(() => document.documentElement.dataset.theme),
+      "nai",
+    );
+    await panel.getByRole("button", { name: "切换外观主题" }).click();
+    assert.equal(
+      await panel.evaluate(() => document.documentElement.dataset.theme),
+      "dark",
+    );
+    await panel.getByRole("button", { name: "切换外观主题" }).click();
+    assert.equal(
+      await panel.evaluate(() => document.documentElement.dataset.theme),
+      "light",
+    );
+    await panel.getByRole("button", { name: "切换外观主题" }).click();
+    assert.equal(
+      await panel.evaluate(() => document.documentElement.dataset.theme),
+      "nai",
+    );
+
+    // Apply a preset over existing draft, then click "撤回" in toast to restore original draft cleanly
+    await prompt.fill("keep this draft");
+    await panel.bringToFront();
+    const firstRow = panel.locator(".preset-row-card").first();
+    await firstRow.getByRole("button", { name: /应用|重用/ }).click();
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤回" })
+      .waitFor();
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤回" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已撤回刚才的页面写入" })
+      .waitFor();
+    assert.equal((await prompt.innerText()).trim(), "keep this draft");
+
+    // Delete a preset without native confirm() and restore via toast "撤销"
+    const presetCardLoc = panel.locator(".preset-row-card, section.preset");
+    const beforeDeleteCount = await presetCardLoc.count();
+    await firstRow.locator(".preset-row-trigger").click();
+    await firstRow.getByRole("button", { name: "删除（支持撤销）" }).click();
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤销" })
+      .waitFor();
+    assert.equal(await presetCardLoc.count(), beforeDeleteCount - 1);
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤销" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /已恢复预设/ })
+      .waitFor();
+    assert.equal(await presetCardLoc.count(), beforeDeleteCount);
+
+    // PNG metadata import panel + 5x5 character position grid in editor
+    await panel.getByRole("button", { name: "读图导参" }).click();
+    const pngMetaComment = JSON.stringify({
+      prompt: "watercolor, cliff castle, best quality",
+      uc: "lowres",
+      width: 832,
+      height: 1216,
+      steps: 28,
+      scale: 5,
+      seed: 424242,
+      sampler: "k_euler_ancestral",
+      v4_prompt: {
+        use_coords: true,
+        caption: {
+          base_caption: "watercolor, cliff castle, best quality",
+          char_captions: [
+            { char_caption: "1girl, knight", centers: [{ x: 0.5, y: 0.5 }] },
+          ],
+        },
+      },
+      v4_negative_prompt: {
+        caption: {
+          base_caption: "lowres",
+          char_captions: [
+            { char_caption: "bad hands", centers: [{ x: 0.5, y: 0.5 }] },
+          ],
+        },
+      },
+    });
+    const word = (v) => {
+      const b = Buffer.alloc(4);
+      b.writeUInt32BE(v);
+      return b;
+    };
+    const mkChunk = (type, body) => {
+      const data = Buffer.concat([Buffer.from(type), body]);
+      return Buffer.concat([word(body.length), data, word(crc32(data))]);
+    };
+    const metaPngBuf = Buffer.concat([
+      Buffer.from("89504e470d0a1a0a", "hex"),
+      mkChunk(
+        "IHDR",
+        Buffer.concat([word(1), word(1), Buffer.from([8, 6, 0, 0, 0])]),
+      ),
+      mkChunk("tEXt", Buffer.from("Source\0NovelAI Diffusion V4.5 Full")),
+      mkChunk("tEXt", Buffer.from("Comment\0" + pngMetaComment)),
+      mkChunk("IDAT", deflateSync(Buffer.from([0, 0, 12, 34, 56, 255]))),
+      mkChunk("IEND", Buffer.alloc(0)),
+    ]);
+    await panel.locator('input[aria-label="选择 NovelAI 原图"]').setInputFiles({
+      name: "castle_demo.png",
+      mimeType: "image/png",
+      buffer: metaPngBuf,
+    });
+    await panel.getByText("Seed 424242").waitFor();
+    await panel.getByText("NAI Diffusion V4.5 Full").waitFor();
+    await press("存为整套预设");
+    await panel.getByRole("grid", { name: "5x5 站位网格" }).waitFor();
+    await panel
+      .getByRole("button", { name: "将角色 #1 放到 B2 (30%, 30%)" })
+      .click();
+    assert.equal(
+      await panel.getByLabel("X", { exact: true }).first().inputValue(),
+      "30",
+    );
+    assert.equal(
+      await panel.getByLabel("Y", { exact: true }).first().inputValue(),
+      "30",
+    );
+    await press("取消编辑");
+
+    // Snippet compact chip view, per-snippet weight stepper, dice picker & sticky dock
+    await panel.getByRole("button", { name: "词块拼装" }).click();
+    await panel.getByRole("button", { name: "切换为词块紧凑胶囊视图" }).click();
+    await panel.locator(".snippet-chip-grid").waitFor();
+    await panel.locator(".assembly-dock").waitFor();
+    await panel.getByRole("button", { name: "增加权重 淡彩" }).click();
+    assert.match(
+      (
+        await panel.getByLabel("正向拼接预览", { exact: true }).innerText()
+      ).trim(),
+      /1\.1::watercolor, soft lighting::/,
+    );
+    // Verify 320px narrow viewport has zero horizontal overflow
+    await panel.setViewportSize({ width: 320, height: 860 });
+    assert.equal(
+      await panel.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth,
+      ),
+      true,
+    );
+    await panel.setViewportSize({ width: 398, height: 860 });
+
     await press("用量");
+    console.log(
+      "v1.8.0 themes, write undo, undoable delete, PNG metadata import, 5x5 grid, snippet compact/weights/dock OK",
+    );
     console.log(
       "modular prompt snippets (custom tags, newline assembly without ProseMirror gap inflation), preset compact/pin/group OK",
     );
@@ -1251,6 +1409,10 @@ try {
     await page.evaluate((url) => fetch(url).then((r) => r.json()), path);
     await pollState((d) => d.stats.day.images === 4);
     assert.equal((await state()).jobs.length, 0);
+    await panel.bringToFront();
+    await press("用量");
+    await panel.getByLabel("近 14 天生图趋势").waitFor();
+    console.log("v1.8.0 14-day usage trend chart OK");
     await panel.evaluate(async (owner) => {
       const db = await new Promise((resolve) => {
         const op = indexedDB.open("novelai-studio");

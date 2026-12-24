@@ -5,6 +5,7 @@ import {
   alerts,
   TRIAL_ALERT,
   costStats,
+  dailySeries,
   estimateImages,
   estimateCapacity,
 } from "../src/usage.ts";
@@ -93,4 +94,36 @@ test("costStats deduplicates batches and estimates remaining image capacity accu
   assert.equal(fromStandard.trialRemaining, 5);
   assert.equal(estimateImages(100, 0), undefined);
   assert.equal(estimateImages(undefined, 17), undefined);
+});
+
+test("dailySeries aggregates 14-day deduplicated image counts and estimated costs in timezone", () => {
+  const now = Date.parse("2026-06-15T12:00:00Z");
+  const dupId = "11111111-1111-4111-8111-111111111111";
+  const list = [
+    { id: dupId, time: now - 1000, count: 2, cost: 34 },
+    { id: dupId, time: now - 1000, count: 2, cost: 34 },
+    {
+      id: "22222222-2222-4222-8222-222222222222",
+      time: now - 3 * 86400e3,
+      count: 4,
+      cost: 68,
+    },
+    {
+      id: "33333333-3333-4333-8333-333333333333",
+      time: now - 20 * 86400e3,
+      count: 10,
+      cost: 170,
+    },
+  ];
+  const series = dailySeries(list, "UTC", 14, now);
+  assert.equal(series.length, 14);
+  assert.equal(series[series.length - 1].date, "2026-06-15");
+  assert.equal(series[series.length - 1].images, 2);
+  assert.equal(series[series.length - 1].estimated, 34);
+  assert.equal(series[series.length - 4].images, 4);
+  assert.equal(series[series.length - 4].estimated, 68);
+  assert.equal(
+    series.reduce((a, b) => a + b.images, 0),
+    6,
+  );
 });

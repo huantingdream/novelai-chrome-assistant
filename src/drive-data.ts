@@ -14,6 +14,7 @@ export function redactSnippet(s: Snippet): Snippet {
         name: "已删除",
         category: "已删除",
         subgroup: undefined,
+        pinned: undefined,
         content: "",
       })
     : sanitizeSnippet(s);

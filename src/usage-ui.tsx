@@ -6,9 +6,32 @@ import {
   estimateCapacity,
   estimateImages,
   TRIAL_ALERT,
+  type DailyPoint,
   type PageQuoteInfo,
 } from "./usage.ts";
-import { BarChart3, Activity, Bell, BellOff, Calculator } from "lucide-react";
+import {
+  BarChart3,
+  Activity,
+  Bell,
+  BellOff,
+  Calculator,
+  TrendingUp,
+} from "lucide-react";
+
+const CUSTOM_COST_KEY = "nai-custom-unit-cost";
+function loadCustomCost(): string {
+  try {
+    return localStorage.getItem(CUSTOM_COST_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+function saveCustomCost(v: string) {
+  try {
+    if (v) localStorage.setItem(CUSTOM_COST_KEY, v);
+    else localStorage.removeItem(CUSTOM_COST_KEY);
+  } catch {}
+}
 
 const number = (value?: number) =>
   value === undefined ? "—" : value.toLocaleString("zh-CN");
@@ -17,7 +40,13 @@ export function Usage({ state, run }: { state: State; run: Run }) {
   const m = state.meter;
   const trial = m.tier === "Paper" && m.trialLimit !== undefined;
   const [pageQuote, setPageQuote] = useState<PageQuoteInfo>();
-  const [customCost, setCustomCost] = useState<string>("");
+  const [customCost, setCustomCostState] = useState<string>(() =>
+    loadCustomCost(),
+  );
+  const setCustomCost = (v: string) => {
+    setCustomCostState(v);
+    saveCustomCost(v);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -289,6 +318,61 @@ export function Usage({ state, run }: { state: State; run: Run }) {
           );
         })}
       </div>
+      {(() => {
+        const series: DailyPoint[] = state.stats?.series ?? [];
+        const totalImages = series.reduce((a, b) => a + b.images, 0);
+        if (!series.length || totalImages === 0) return null;
+        const maxImages = Math.max(1, ...series.map((d) => d.images));
+        const totalCost = series.reduce((a, b) => a + b.estimated, 0);
+        return (
+          <section className="trend-card" aria-label="近 14 天生图趋势">
+            <div className="row">
+              <TrendingUp />
+              <h3>近 {series.length} 天出图趋势</h3>
+              <span className="spacer" />
+              <small>
+                共 {number(totalImages)} 张 · {number(totalCost)} Anlas
+              </small>
+            </div>
+            <div
+              className="trend-bars"
+              role="img"
+              aria-label="近 14 天每日出图柱状图"
+            >
+              {series.map((d, idx) => {
+                const pct =
+                  d.images > 0
+                    ? Math.max(10, Math.round((d.images / maxImages) * 100))
+                    : 3;
+                const isLast = idx === series.length - 1;
+                return (
+                  <div
+                    key={d.date}
+                    className={"trend-col" + (isLast ? " today" : "")}
+                    title={`${d.date}：${d.images} 张 / ${d.batches} 批 / 约 ${d.estimated} Anlas`}
+                  >
+                    <div className="trend-bar-wrap">
+                      <div
+                        className={
+                          "trend-bar" + (d.images === 0 ? " empty-bar" : "")
+                        }
+                        style={{ height: `${pct}%` }}
+                      />
+                    </div>
+                    {(idx === 0 ||
+                      idx === Math.floor(series.length / 2) ||
+                      isLast) && (
+                      <span className="trend-tick">
+                        {isLast ? "今天" : d.label}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
       <small style={{ marginTop: 8 }}>
         按批次去重统计页面报价，多目标归档与重传不重复计费；实际结算以 NovelAI
         账单为准。

@@ -657,3 +657,58 @@ export async function applyPromptParts(parts: {
   }
   return [...errors];
 }
+
+export async function restoreSnapshot(snap: Fields) {
+  const errors = new Set<string>();
+  const current = await capture(false);
+  if (snap.model && current.model !== snap.model) {
+    if (!(await choose("model", snap.model))) errors.add(labels.model);
+  }
+  for (const k of combos) {
+    if (k === "model") continue;
+    if (snap[k] && current[k] !== snap[k]) {
+      if (!(await choose(k, snap[k]))) errors.add(labels[k]);
+    }
+  }
+  for (const k of numbers) {
+    if (current[k] !== snap[k]) {
+      if (!write(numberBox(k), snap[k])) errors.add(labels[k]);
+    }
+  }
+  if (!samePrompt(current.prompt, snap.prompt)) {
+    if (write(base(), snap.prompt)) clearComposition();
+    else errors.add("正向词");
+  }
+  if (!samePrompt(current.negative, snap.negative)) {
+    if (!write(negative(), snap.negative)) errors.add(labels.negative);
+  }
+  const roleNodes = roles();
+  for (let i = 0; i < Math.min(roleNodes.length, snap.roles.length); i++) {
+    const root = roleNodes[i];
+    const target = snap.roles[i];
+    const boxes = () => many(".ProseMirror", root);
+    if (boxes().every((e) => !e.getBoundingClientRect().width)) {
+      const buttons = many("button", root.firstElementChild ?? root);
+      if (buttons.length === 5) buttons[4].click();
+      await sleep(200);
+    }
+    const selected = boxes().findIndex(shown);
+    const activate = async (index: number) => {
+      const el = boxes()[index];
+      if (el && !shown(el)) {
+        const button = many("button", root).find((b) =>
+          (index === 0 ? /^Prompt$/i : /^Undesired Content$/i).test(value(b)),
+        );
+        button?.click();
+        await sleep();
+      }
+      return boxes()[index];
+    };
+    write(root.querySelector("input") ?? undefined, target.name);
+    if (!write(await activate(0), target.prompt)) errors.add(labels.roles);
+    if (!write(await activate(1), target.negative)) errors.add(labels.roleUC);
+    if (selected >= 0) await activate(selected);
+  }
+  await sleep(120);
+  return [...errors];
+}

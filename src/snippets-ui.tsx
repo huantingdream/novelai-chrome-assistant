@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowDownToLine,
@@ -11,12 +11,17 @@ import {
   ClipboardCopy,
   Copy,
   CornerDownRight,
+  Dices,
   FolderPlus,
   Layers,
+  LayoutGrid,
+  List,
+  Minus,
   Pencil,
   Plus,
   Search,
   Sparkles,
+  Star,
   Trash2,
   UserRound,
   X,
@@ -41,8 +46,39 @@ import {
   SUGGESTED_CATEGORIES,
   TARGET_LABELS,
 } from "./snippets.ts";
+import { clampWeight, formatWeightNumber } from "./prompt-tools.ts";
+import { PromptBar } from "./prompt-bar.tsx";
 import { lifetime, stamp } from "./time.ts";
 import type { Run } from "./panel.tsx";
+
+const SNIPPET_VIEW_KEY = "nai-snippet-view";
+function loadSnippetView(): "compact" | "cards" | null {
+  try {
+    const v = localStorage.getItem(SNIPPET_VIEW_KEY);
+    return v === "compact" || v === "cards" ? v : null;
+  } catch {
+    return null;
+  }
+}
+function saveSnippetView(v: "compact" | "cards") {
+  try {
+    localStorage.setItem(SNIPPET_VIEW_KEY, v);
+  } catch {}
+}
+function loadWeights(owner: string): Record<string, number> {
+  try {
+    const raw = sessionStorage.getItem("nai-assembly-w:" + owner);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+function saveWeights(owner: string, weights: Record<string, number>) {
+  try {
+    sessionStorage.setItem("nai-assembly-w:" + owner, JSON.stringify(weights));
+  } catch {}
+}
 
 const NEW_CATEGORY_SENTINEL = "__new_category__";
 const NEW_SUBGROUP_SENTINEL = "__new_subgroup__";
@@ -107,6 +143,7 @@ function SnippetEditor({
     window.scrollTo(0, 0);
   }, []);
   const [s, set] = useState<Snippet>(init);
+  const contentRef = useRef<HTMLTextAreaElement>(null);
   const [creatingCat, setCreatingCat] = useState(
     () => !categories.length || !s.category.trim(),
   );
@@ -190,9 +227,87 @@ function SnippetEditor({
         : "已读取页面反向词，可删减保留需要的片段";
     });
 
+  const saveCurrent = () =>
+    run(async () => {
+      const finalCategory = creatingCat ? newCatName.trim() : s.category.trim();
+      const finalSubgroup = creatingSub
+        ? newSubName.trim()
+        : (s.subgroup ?? "").trim();
+      if (!s.name.trim()) throw Error("请填写词块名称");
+      if (!finalCategory) throw Error("请选择或输入标签名称");
+      if (!s.content.trim()) throw Error("请填写提示词内容");
+      const existingCat = categories.find((c) => c.name === finalCategory);
+      const needCatUpdate =
+        !customCategories.some((c) => c.name === finalCategory) ||
+        (Boolean(finalSubgroup) &&
+          !(existingCat?.subgroups ?? []).includes(finalSubgroup));
+      if (needCatUpdate) {
+        const baseCats = categories.map((c) => ({
+          name: c.name,
+          target: c.target,
+          ...(c.subgroups?.length ? { subgroups: c.subgroups } : {}),
+        }));
+        const nextCats = existingCat
+          ? baseCats.map((c) =>
+              c.name === finalCategory
+                ? {
+                    name: c.name,
+                    target: c.target,
+                    ...(finalSubgroup
+                      ? {
+                          subgroups: normalizeSubgroups([
+                            ...(c.subgroups ?? []),
+                            finalSubgroup,
+                          ]),
+                        }
+                      : c.subgroups?.length
+                        ? { subgroups: c.subgroups }
+                        : {}),
+                  }
+                : c,
+            )
+          : [
+              ...baseCats,
+              {
+                name: finalCategory,
+                target: s.target,
+                ...(finalSubgroup ? { subgroups: [finalSubgroup] } : {}),
+              },
+            ];
+        await api("saveSnippetCategories", {
+          owner,
+          categories: nextCats,
+        });
+      }
+      await api("saveSnippet", {
+        owner,
+        s: {
+          ...s,
+          category: finalCategory,
+          subgroup: finalSubgroup || undefined,
+        },
+      });
+      close();
+      return "词块已保存";
+    });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        saveCurrent();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
   return (
     <>
-      <div className="row editor-bar">
+      <div className="row editor-bar sticky-bar">
         <button className="icon" aria-label="返回词块库" onClick={close}>
           <ChevronLeft />
         </button>
@@ -200,76 +315,8 @@ function SnippetEditor({
         <span className="spacer" />
         <button
           className="primary"
-          onClick={() =>
-            run(async () => {
-              const finalCategory = creatingCat
-                ? newCatName.trim()
-                : s.category.trim();
-              const finalSubgroup = creatingSub
-                ? newSubName.trim()
-                : (s.subgroup ?? "").trim();
-              if (!s.name.trim()) throw Error("请填写词块名称");
-              if (!finalCategory) throw Error("请选择或输入标签名称");
-              if (!s.content.trim()) throw Error("请填写提示词内容");
-              const existingCat = categories.find(
-                (c) => c.name === finalCategory,
-              );
-              const needCatUpdate =
-                !customCategories.some((c) => c.name === finalCategory) ||
-                (Boolean(finalSubgroup) &&
-                  !(existingCat?.subgroups ?? []).includes(finalSubgroup));
-              if (needCatUpdate) {
-                const baseCats = categories.map((c) => ({
-                  name: c.name,
-                  target: c.target,
-                  ...(c.subgroups?.length ? { subgroups: c.subgroups } : {}),
-                }));
-                const nextCats = existingCat
-                  ? baseCats.map((c) =>
-                      c.name === finalCategory
-                        ? {
-                            name: c.name,
-                            target: c.target,
-                            ...(finalSubgroup
-                              ? {
-                                  subgroups: normalizeSubgroups([
-                                    ...(c.subgroups ?? []),
-                                    finalSubgroup,
-                                  ]),
-                                }
-                              : c.subgroups?.length
-                                ? { subgroups: c.subgroups }
-                                : {}),
-                          }
-                        : c,
-                    )
-                  : [
-                      ...baseCats,
-                      {
-                        name: finalCategory,
-                        target: s.target,
-                        ...(finalSubgroup
-                          ? { subgroups: [finalSubgroup] }
-                          : {}),
-                      },
-                    ];
-                await api("saveSnippetCategories", {
-                  owner,
-                  categories: nextCats,
-                });
-              }
-              await api("saveSnippet", {
-                owner,
-                s: {
-                  ...s,
-                  category: finalCategory,
-                  subgroup: finalSubgroup || undefined,
-                },
-              });
-              close();
-              return "词块已保存";
-            })
-          }
+          title="保存词块（Cmd / Ctrl + S）"
+          onClick={saveCurrent}
         >
           <Check />
           保存词块
@@ -440,6 +487,15 @@ function SnippetEditor({
           </div>
         </div>
 
+        <label className="row" style={{ marginTop: 8, marginBottom: 4 }}>
+          <input
+            type="checkbox"
+            checked={!!s.pinned}
+            onChange={(e) => set({ ...s, pinned: e.target.checked })}
+          />
+          置顶此词块（优先显示在顶部）
+        </label>
+
         {lifetime(init) && <small>{lifetime(init)}</small>}
       </section>
 
@@ -478,7 +534,13 @@ function SnippetEditor({
             读人物词
           </button>
         </div>
+        <PromptBar
+          value={s.content}
+          onChange={(next) => set({ ...s, content: next })}
+          textareaRef={contentRef}
+        />
         <textarea
+          ref={contentRef}
           aria-label="词块提示词内容"
           rows={5}
           placeholder={
@@ -543,6 +605,7 @@ function CategoryManager({
     from: string;
   } | null>(null);
   const [renameSubTo, setRenameSubTo] = useState("");
+  const [confirmRemoveSub, setConfirmRemoveSub] = useState<string | null>(null);
 
   const addCategory = (catName: string, catTarget: SnippetTarget) =>
     run(async () => {
@@ -626,20 +689,19 @@ function CategoryManager({
     });
 
   const removeSub = (catName: string, subName: string, subCount: number) => {
-    if (
-      subCount > 0 &&
-      !confirm(
-        `移除小分组「${subName}」？下属 ${subCount} 个词块会保留在「${catName}」标签下，仅取消小分组归类。`,
-      )
-    )
+    const key = catName + "::" + subName;
+    if (subCount > 0 && confirmRemoveSub !== key) {
+      setConfirmRemoveSub(key);
       return;
+    }
+    setConfirmRemoveSub(null);
     run(async () => {
       await api("removeSnippetSubgroup", {
         owner,
         category: catName,
         subgroup: subName,
       });
-      return `已移除小分组「${subName}」`;
+      return `已移除小分组「${subName}」（原有词块仍保留在「${catName}」下）`;
     });
   };
 
@@ -867,7 +929,11 @@ function CategoryManager({
                                     <Pencil />
                                   </button>
                                   <button
-                                    className="icon danger"
+                                    className={
+                                      confirmRemoveSub === c.name + "::" + sub
+                                        ? "danger-confirm"
+                                        : "icon danger"
+                                    }
                                     aria-label={"移除小分组 " + sub}
                                     title={
                                       subCount > 0
@@ -878,7 +944,12 @@ function CategoryManager({
                                       removeSub(c.name, sub, subCount)
                                     }
                                   >
-                                    <Trash2 />
+                                    {confirmRemoveSub ===
+                                    c.name + "::" + sub ? (
+                                      "确认移除"
+                                    ) : (
+                                      <Trash2 />
+                                    )}
                                   </button>
                                 </>
                               )}
@@ -924,12 +995,19 @@ export function SnippetWorkbench({
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     loadSelection(owner),
   );
+  const [weights, setWeights] = useState<Record<string, number>>(() =>
+    loadWeights(owner),
+  );
   const [roleIndex, setRoleIndex] = useState<number>(0);
   const [activeCategory, setActiveCategory] = useState<string>("全部");
   const [activeSubgroup, setActiveSubgroup] = useState<string>("全部");
   const [query, setQuery] = useState("");
+  const [savedView, setSavedView] = useState<"compact" | "cards" | null>(() =>
+    loadSnippetView(),
+  );
   const [editing, setEditing] = useState<Snippet | null>(null);
   const [manageCats, setManageCats] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setEditing(null);
@@ -937,7 +1015,29 @@ export function SnippetWorkbench({
     setActiveCategory("全部");
     setActiveSubgroup("全部");
     setSelectedIds(loadSelection(owner));
+    setWeights(loadWeights(owner));
   }, [owner]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing) return;
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (e.key === "/" && !inInput && searchRef.current) {
+        e.preventDefault();
+        searchRef.current.focus();
+      } else if (e.key === "Escape" && query) {
+        setQuery("");
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [editing, query]);
 
   const categories = useMemo(
     () => allCategories(snippets, customCategories),
@@ -994,8 +1094,8 @@ export function SnippetWorkbench({
   }, [activeSubgroup, activeSubgroups, ungroupedInActive]);
 
   const assembled = useMemo(
-    () => assembleSnippets(selectedIds, snippets),
-    [selectedIds, snippets],
+    () => assembleSnippets(selectedIds, snippets, weights),
+    [selectedIds, snippets, weights],
   );
 
   const hasCharacterSelected = Boolean(
@@ -1005,7 +1105,60 @@ export function SnippetWorkbench({
   const updateSelected = (next: string[]) => {
     setSelectedIds(next);
     saveSelection(owner, next);
+    if (!next.length) {
+      setWeights({});
+      saveWeights(owner, {});
+    }
   };
+
+  const adjustWeight = (id: string, delta: number) => {
+    const cur = weights[id] ?? 1;
+    const nextW = clampWeight(cur + delta);
+    const next = { ...weights };
+    if (Math.abs(nextW - 1) < 0.001) delete next[id];
+    else next[id] = nextW;
+    setWeights(next);
+    saveWeights(owner, next);
+  };
+
+  const togglePin = (item: Snippet) =>
+    run(async () => {
+      await api("saveSnippet", {
+        owner,
+        s: { ...item, pinned: !item.pinned },
+      });
+      return item.pinned
+        ? `已取消置顶词块「${item.name}」`
+        : `已置顶词块「${item.name}」`;
+    });
+
+  const deleteSnippet = (item: Snippet, picked: boolean) =>
+    run(async () => {
+      const u = await api<{ snippets?: Snippet[] }>("saveSnippet", {
+        owner,
+        s: { ...item, deleted: true },
+      });
+      if (picked) updateSelected(selectedIds.filter((x) => x !== item.id));
+      const deletedRow = u?.snippets?.find((x) => x.id === item.id);
+      return {
+        text: `已删除词块「${item.name}」`,
+        actionLabel: "撤销",
+        onAction: () =>
+          run(async () => {
+            if (!deletedRow) throw Error("无法恢复该词块");
+            await api("saveSnippet", {
+              owner,
+              s: {
+                ...item,
+                rev: deletedRow.rev,
+                history: deletedRow.history,
+                deleted: undefined,
+              },
+            });
+            return `已恢复词块「${item.name}」`;
+          }),
+      };
+    });
 
   const toggleSelect = (id: string) => {
     updateSelected(
@@ -1025,6 +1178,14 @@ export function SnippetWorkbench({
     copy.splice(nextIdx, 0, moved);
     updateSelected(copy);
   };
+
+  const undoPageWrite = () =>
+    run(async () => {
+      const errors = await page<string[]>("undo", { owner });
+      return errors?.length
+        ? "部分项未能恢复：" + errors.join("、")
+        : "已撤回刚才的页面写入";
+    });
 
   const applyToPage = (
     payload: {
@@ -1051,10 +1212,16 @@ export function SnippetWorkbench({
         mode,
       });
       if (errors?.length) return "未应用：" + errors.join("、");
-      if (label) return label;
-      return mode === "append"
-        ? "已追加拼装结果到生图页"
-        : "已覆盖填入生图页对应栏位";
+      const text =
+        label ||
+        (mode === "append"
+          ? "已追加拼装结果到生图页"
+          : "已覆盖填入生图页对应栏位");
+      return {
+        text,
+        actionLabel: "撤回",
+        onAction: undoPageWrite,
+      };
     });
 
   if (editing) {
@@ -1071,23 +1238,51 @@ export function SnippetWorkbench({
     );
   }
 
+  const effectiveView: "compact" | "cards" =
+    savedView ?? (snippets.length >= 10 ? "compact" : "cards");
+  const toggleView = () => {
+    const next = effectiveView === "compact" ? "cards" : "compact";
+    setSavedView(next);
+    saveSnippetView(next);
+  };
+
   const q = query.trim().toLowerCase();
-  const visible = snippets.filter((s) => {
-    if (activeCategory !== "全部" && s.category !== activeCategory)
-      return false;
-    if (activeCategory !== "全部" && activeSubgroup !== "全部") {
-      if (activeSubgroup === UNGROUPED_SENTINEL) {
-        if (s.subgroup) return false;
-      } else if (s.subgroup !== activeSubgroup) {
+  const visible = snippets
+    .filter((s) => {
+      if (activeCategory !== "全部" && s.category !== activeCategory)
         return false;
+      if (activeCategory !== "全部" && activeSubgroup !== "全部") {
+        if (activeSubgroup === UNGROUPED_SENTINEL) {
+          if (s.subgroup) return false;
+        } else if (s.subgroup !== activeSubgroup) {
+          return false;
+        }
       }
-    }
-    if (!q) return true;
-    return [s.name, s.category, s.subgroup ?? "", s.content]
-      .join(" ")
-      .toLowerCase()
-      .includes(q);
-  });
+      if (!q) return true;
+      return [s.name, s.category, s.subgroup ?? "", s.content]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff) return pinDiff;
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
+
+  const pickRandomFromVisible = () =>
+    run(async () => {
+      const candidates = visible.filter((s) => !selectedIds.includes(s.id));
+      if (!candidates.length)
+        throw Error(
+          visible.length
+            ? "当前列表中的词块已全部选入拼装台"
+            : "当前筛选范围内没有可抽选的词块",
+        );
+      const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      updateSelected([...selectedIds, picked.id]);
+      return `已随机抽选词块「${picked.name}」`;
+    });
 
   const newDraftForCurrentCategory = () =>
     freshSnippet(
@@ -1182,6 +1377,14 @@ export function SnippetWorkbench({
           </div>
           <div className="preset-actions">
             <button
+              className={"icon pin-btn" + (item.pinned ? " pinned" : "")}
+              aria-label={(item.pinned ? "取消置顶 " : "置顶 ") + item.name}
+              title={item.pinned ? "取消置顶" : "置顶常用词块"}
+              onClick={() => togglePin(item)}
+            >
+              <Star />
+            </button>
+            <button
               className="icon"
               title="编辑"
               onClick={() => setEditing(item)}
@@ -1197,6 +1400,7 @@ export function SnippetWorkbench({
                   id: uid(),
                   rev: uid(),
                   history: [],
+                  pinned: undefined,
                   createdAt: undefined,
                   updatedAt: undefined,
                   name: item.name + " 副本",
@@ -1207,18 +1411,8 @@ export function SnippetWorkbench({
             </button>
             <button
               className="icon danger"
-              title="删除"
-              onClick={() => {
-                if (confirm("删除词块「" + item.name + "」？"))
-                  run(async () => {
-                    await api("saveSnippet", {
-                      owner,
-                      s: { ...item, deleted: true },
-                    });
-                    if (picked)
-                      updateSelected(selectedIds.filter((x) => x !== item.id));
-                  });
-              }}
+              title="删除（支持撤销）"
+              onClick={() => deleteSnippet(item, picked)}
             >
               <Trash2 />
             </button>
@@ -1266,13 +1460,95 @@ export function SnippetWorkbench({
     );
   };
 
+  const renderCompactChip = (item: Snippet) => {
+    const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
+    const picked = orderIndex >= 0;
+    const cls = targetClass(item.target);
+    return (
+      <div
+        key={item.id}
+        className={
+          "snippet-chip-item" +
+          cls +
+          (picked ? " picked" : "") +
+          (item.pinned ? " is-pinned" : "")
+        }
+        title={[
+          item.name,
+          item.subgroup ? `${item.category} / ${item.subgroup}` : item.category,
+          item.content,
+        ].join("\n")}
+      >
+        <button
+          type="button"
+          className="snippet-chip-main"
+          aria-pressed={picked}
+          aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
+          onClick={() => toggleSelect(item.id)}
+        >
+          {picked ? (
+            <span className="snippet-chip-order">#{orderIndex + 1}</span>
+          ) : (
+            <span className={"snippet-chip-dot" + cls} aria-hidden="true" />
+          )}
+          <span className="snippet-chip-name">{item.name}</span>
+          {item.pinned && <Star className="snippet-chip-star" />}
+        </button>
+        <button
+          type="button"
+          className="snippet-chip-edit"
+          aria-label={"编辑 " + item.name}
+          title="编辑词块"
+          onClick={() => setEditing(item)}
+        >
+          <Pencil />
+        </button>
+      </div>
+    );
+  };
+
+  const renderSnippetList = (list: Snippet[]) =>
+    effectiveView === "compact" ? (
+      <div className="snippet-chip-grid">{list.map(renderCompactChip)}</div>
+    ) : (
+      list.map(renderSnippetCard)
+    );
+
   return (
-    <>
+    <div className={assembled.items.length > 0 ? "has-assembly-dock" : ""}>
       <div className="row title-bar">
         <h2>
           词块库 <em>{snippets.length}</em>
         </h2>
         <span className="spacer" />
+        {snippets.length > 0 && (
+          <>
+            <button
+              className="icon"
+              aria-label={
+                effectiveView === "compact"
+                  ? "切换为词块卡片视图"
+                  : "切换为词块紧凑胶囊视图"
+              }
+              title={
+                effectiveView === "compact"
+                  ? "切换为详细卡片视图"
+                  : "切换为紧凑胶囊视图（一屏多选）"
+              }
+              onClick={toggleView}
+            >
+              {effectiveView === "compact" ? <LayoutGrid /> : <List />}
+            </button>
+            <button
+              className="icon"
+              aria-label="随机抽选词块"
+              title="从当前筛选范围随机抽 1 个词块加入拼装"
+              onClick={pickRandomFromVisible}
+            >
+              <Dices />
+            </button>
+          </>
+        )}
         <button
           className={manageCats ? "tonal" : ""}
           onClick={() => setManageCats(!manageCats)}
@@ -1355,44 +1631,79 @@ export function SnippetWorkbench({
         ) : (
           <>
             <div className="assembly-order">
-              {assembled.items.map((item, idx) => (
-                <div
-                  key={item.id}
-                  className={"assembly-chip" + targetClass(item.target)}
-                >
-                  <span className="assembly-index">{idx + 1}</span>
-                  <span className="assembly-label">
-                    <b>
-                      {item.category}
-                      {item.subgroup ? ` / ${item.subgroup}` : ""}
-                    </b>{" "}
-                    · {item.name}
-                  </span>
-                  <button
-                    className="icon"
-                    aria-label={"前移 " + item.name}
-                    disabled={idx === 0}
-                    onClick={() => moveSelected(item.id, -1)}
+              {assembled.items.map((item, idx) => {
+                const w = weights[item.id] ?? 1;
+                const hasCustomW = Math.abs(w - 1) >= 0.001;
+                return (
+                  <div
+                    key={item.id}
+                    className={"assembly-chip" + targetClass(item.target)}
                   >
-                    <ArrowUp />
-                  </button>
-                  <button
-                    className="icon"
-                    aria-label={"后移 " + item.name}
-                    disabled={idx === assembled.items.length - 1}
-                    onClick={() => moveSelected(item.id, 1)}
-                  >
-                    <ArrowDown />
-                  </button>
-                  <button
-                    className="icon danger"
-                    aria-label={"移出 " + item.name}
-                    onClick={() => toggleSelect(item.id)}
-                  >
-                    <X />
-                  </button>
-                </div>
-              ))}
+                    <span className="assembly-index">{idx + 1}</span>
+                    <span className="assembly-label">
+                      <b>
+                        {item.category}
+                        {item.subgroup ? ` / ${item.subgroup}` : ""}
+                      </b>{" "}
+                      · {item.name}
+                    </span>
+                    <span
+                      className="weight-stepper"
+                      title="临时微调此词块拼装权重"
+                    >
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={"降低权重 " + item.name}
+                        onClick={() => adjustWeight(item.id, -0.1)}
+                      >
+                        <Minus />
+                      </button>
+                      {hasCustomW && (
+                        <button
+                          type="button"
+                          className="weight-badge"
+                          title="点击重置为 1.0"
+                          onClick={() => adjustWeight(item.id, 1 - w)}
+                        >
+                          {formatWeightNumber(w)}x
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={"增加权重 " + item.name}
+                        onClick={() => adjustWeight(item.id, 0.1)}
+                      >
+                        <Plus />
+                      </button>
+                    </span>
+                    <button
+                      className="icon"
+                      aria-label={"前移 " + item.name}
+                      disabled={idx === 0}
+                      onClick={() => moveSelected(item.id, -1)}
+                    >
+                      <ArrowUp />
+                    </button>
+                    <button
+                      className="icon"
+                      aria-label={"后移 " + item.name}
+                      disabled={idx === assembled.items.length - 1}
+                      onClick={() => moveSelected(item.id, 1)}
+                    >
+                      <ArrowDown />
+                    </button>
+                    <button
+                      className="icon danger"
+                      aria-label={"移出 " + item.name}
+                      onClick={() => toggleSelect(item.id)}
+                    >
+                      <X />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
 
             {hasCharacterSelected && (
@@ -1505,7 +1816,9 @@ export function SnippetWorkbench({
                 覆盖填入
               </button>
               <button
-                onClick={() => onCreatePreset(presetFromAssembly(assembled))}
+                onClick={() =>
+                  onCreatePreset(presetFromAssembly(assembled, "", weights))
+                }
               >
                 <Layers />
                 存为整套预设
@@ -1602,8 +1915,9 @@ export function SnippetWorkbench({
         <div className="search-box">
           <Search />
           <input
+            ref={searchRef}
             aria-label="搜索词块"
-            placeholder="搜索词块名称、标签、小分组或提示词…"
+            placeholder="搜索词块名称、标签、小分组或提示词… (按 / 聚焦)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1677,10 +1991,71 @@ export function SnippetWorkbench({
                   <em>{sec.items.length}</em>
                 </button>
               </div>
-              {sec.items.map(renderSnippetCard)}
+              {renderSnippetList(sec.items)}
             </div>
           ))
-        : visible.map(renderSnippetCard)}
-    </>
+        : renderSnippetList(visible)}
+
+      {assembled.items.length > 0 && (
+        <div className="assembly-dock" aria-label="快捷拼装操作条">
+          <button
+            type="button"
+            className="dock-count"
+            title="回到顶部查看拼装详情"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          >
+            <Blocks />
+            <span>已选 {assembled.items.length} 块</span>
+          </button>
+          <span className="spacer" />
+          <button
+            type="button"
+            className="primary"
+            onClick={() =>
+              applyToPage(
+                {
+                  positive: assembled.positive,
+                  negative: assembled.negative,
+                  character: assembled.character,
+                  characterNegative: assembled.characterNegative,
+                  roleIndex,
+                },
+                "append",
+              )
+            }
+          >
+            <Plus />
+            追加
+          </button>
+          <button
+            type="button"
+            className="tonal"
+            onClick={() =>
+              applyToPage(
+                {
+                  positive: assembled.positive,
+                  negative: assembled.negative,
+                  character: assembled.character,
+                  characterNegative: assembled.characterNegative,
+                  roleIndex,
+                },
+                "replace",
+              )
+            }
+          >
+            覆盖
+          </button>
+          <button
+            type="button"
+            className="icon"
+            aria-label="清空拼装台"
+            title="清空已选词块"
+            onClick={() => updateSelected([])}
+          >
+            <X />
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

@@ -15,9 +15,16 @@ import {
   Users,
   SlidersHorizontal,
   Archive,
+  Palette,
   X,
 } from "lucide-react";
-import { RouteEditor, readyTargets, type Run } from "./panel.tsx";
+import {
+  RouteEditor,
+  readyTargets,
+  THEMES,
+  type Run,
+  type ThemeId,
+} from "./panel.tsx";
 import { api, type State } from "./client.ts";
 import { del, get, put } from "./db.ts";
 import { targets, uid, type Target } from "./model.ts";
@@ -43,6 +50,7 @@ async function chooseDir(owner: string, t: string, renew: boolean) {
 export function Tasks({ state, run }: Props) {
   const { jobs, owner } = state;
   const [filter, setFilter] = useState<"all" | "pending" | "done">("all");
+  const [confirmAction, setConfirmAction] = useState<string | null>(null);
   const pendingCount = jobs.filter((j: any) => j.state !== "done").length;
   const visibleJobs = jobs.filter((j: any) =>
     filter === "all"
@@ -163,25 +171,43 @@ export function Tasks({ state, run }: Props) {
                 </button>
                 {j.reason.includes("已变更") && (
                   <button
+                    className={
+                      confirmAction === j.id + ":rebind" ? "tonal" : ""
+                    }
                     onClick={() => {
-                      if (confirm("确认改用当前配置的目标？")) task("rebind");
+                      const key = j.id + ":rebind";
+                      if (confirmAction !== key) {
+                        setConfirmAction(key);
+                        return;
+                      }
+                      setConfirmAction(null);
+                      task("rebind");
                     }}
                   >
-                    使用新目标
+                    {confirmAction === j.id + ":rebind"
+                      ? "确认改用新目标"
+                      : "使用新目标"}
                   </button>
                 )}
                 <button
-                  className="link"
+                  className={
+                    confirmAction === j.id + ":discard"
+                      ? "danger-confirm"
+                      : "link"
+                  }
                   onClick={() => {
-                    if (
-                      confirm(
-                        "取消这个目标的任务？若没有其他待传目标，暂存原图也会清除。",
-                      )
-                    )
-                      task("discard");
+                    const key = j.id + ":discard";
+                    if (confirmAction !== key) {
+                      setConfirmAction(key);
+                      return;
+                    }
+                    setConfirmAction(null);
+                    task("discard");
                   }}
                 >
-                  取消任务
+                  {confirmAction === j.id + ":discard"
+                    ? "确认取消任务"
+                    : "取消任务"}
                 </button>
               </div>
             )}
@@ -364,7 +390,12 @@ function DriveCard({ state, run }: Props) {
 
 type SettingsTab = "archive" | "cloud" | "policy" | "backup";
 
-export function LocalSettings({ state, run }: Props) {
+export function LocalSettings({
+  state,
+  run,
+  theme,
+  onThemeChange,
+}: Props & { theme?: ThemeId; onThemeChange?: (next: ThemeId) => void }) {
   const [s, set] = useState(state.settings);
   const [sub, setSub] = useState<SettingsTab>("archive");
   const { owner } = state;
@@ -516,6 +547,39 @@ export function LocalSettings({ state, run }: Props) {
 
       {sub === "policy" && (
         <>
+          {theme && onThemeChange && (
+            <section>
+              <div className="section-head">
+                <h3>
+                  <Palette style={{ verticalAlign: "-2px", marginRight: 5 }} />
+                  界面外观主题
+                </h3>
+                <small>仅本机生效</small>
+              </div>
+              <div
+                className="theme-picker"
+                role="radiogroup"
+                aria-label="界面外观主题"
+              >
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={theme === t.id}
+                    className={"theme-option" + (theme === t.id ? " on" : "")}
+                    onClick={() => onThemeChange(t.id)}
+                  >
+                    <span
+                      className={"theme-swatch swatch-" + t.id}
+                      aria-hidden="true"
+                    />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           <section>
             <div className="section-head">
               <h3>额度提醒与时区</h3>

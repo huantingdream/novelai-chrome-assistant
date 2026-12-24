@@ -8,6 +8,7 @@ import {
   type SnippetCategory,
   type SnippetTarget,
 } from "./model.ts";
+import { applyWeight } from "./prompt-tools.ts";
 
 export const TARGET_LABELS: Record<SnippetTarget, string> = {
   positive: "基础正向",
@@ -135,6 +136,7 @@ export function sanitizeSnippet(input: Snippet): Snippet {
   };
   if (sub) out.subgroup = sub;
   else delete out.subgroup;
+  if (!out.pinned) delete out.pinned;
   return out;
 }
 
@@ -190,6 +192,7 @@ export interface AssemblyResult {
 export function assembleSnippets(
   selectedIds: string[],
   snippets: Snippet[],
+  weights?: Record<string, number>,
 ): AssemblyResult {
   const byId = new Map(
     snippets.filter((s) => !s.deleted).map((s) => [s.id, s]),
@@ -203,6 +206,14 @@ export function assembleSnippets(
     seen.add(id);
     items.push(item);
   }
+  const renderContent = (s: Snippet) => {
+    const w = weights?.[s.id];
+    const clean = cleanFragment(s.content);
+    if (!clean) return "";
+    if (w !== undefined && Number.isFinite(w) && Math.abs(w - 1) >= 0.001)
+      return applyWeight(clean, w);
+    return clean;
+  };
   const positiveItems = items.filter((s) => s.target === "positive");
   const negativeItems = items.filter((s) => s.target === "negative");
   const characterItems = items.filter((s) => s.target === "character");
@@ -215,26 +226,34 @@ export function assembleSnippets(
     negativeItems,
     characterItems,
     characterNegativeItems,
-    positive: joinFragments(positiveItems.map((s) => s.content)),
-    negative: joinFragments(negativeItems.map((s) => s.content)),
-    character: joinFragments(characterItems.map((s) => s.content)),
-    characterNegative: joinFragments(
-      characterNegativeItems.map((s) => s.content),
-    ),
+    positive: joinFragments(positiveItems.map(renderContent)),
+    negative: joinFragments(negativeItems.map(renderContent)),
+    character: joinFragments(characterItems.map(renderContent)),
+    characterNegative: joinFragments(characterNegativeItems.map(renderContent)),
   };
 }
 
 export function presetFromAssembly(
   assembled: AssemblyResult,
   name = "",
+  weights?: Record<string, number>,
 ): Preset {
+  const render = (s: Snippet) => {
+    const w = weights?.[s.id];
+    const clean = cleanFragment(s.content);
+    if (!clean) return "";
+    return w !== undefined && Number.isFinite(w) && Math.abs(w - 1) >= 0.001
+      ? applyWeight(clean, w)
+      : clean;
+  };
   const styleParts: string[] = [];
   const promptParts: string[] = [];
   const qualityParts: string[] = [];
   for (const s of assembled.positiveItems) {
-    if (s.category === "画风") styleParts.push(s.content);
-    else if (s.category === "质量词") qualityParts.push(s.content);
-    else promptParts.push(s.content);
+    const text = render(s);
+    if (s.category === "画风") styleParts.push(text);
+    else if (s.category === "质量词") qualityParts.push(text);
+    else promptParts.push(text);
   }
   const values = blank();
   values.style = joinFragments(styleParts);

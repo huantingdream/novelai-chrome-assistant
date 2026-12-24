@@ -49,6 +49,53 @@ export function summarize(list: Entry[], zone: string, now = Date.now()) {
   }
   return { day, month };
 }
+
+export interface DailyPoint {
+  date: string;
+  label: string;
+  images: number;
+  batches: number;
+  estimated: number;
+}
+
+export function dailySeries(
+  list: Entry[],
+  zone: string,
+  days = 14,
+  now = Date.now(),
+): DailyPoint[] {
+  const count = Math.max(1, Math.min(60, Math.floor(days)));
+  const fmt = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: zone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const keys: string[] = [];
+  const buckets = new Map<string, DailyPoint>();
+  for (let offset = count - 1; offset >= 0; offset--) {
+    const d = fmt.format(now - offset * 86400e3);
+    if (!buckets.has(d)) {
+      keys.push(d);
+      buckets.set(d, {
+        date: d,
+        label: d.slice(5),
+        images: 0,
+        batches: 0,
+        estimated: 0,
+      });
+    }
+  }
+  for (const item of new Map(list.map((e) => [e.id, e])).values()) {
+    const d = fmt.format(item.time);
+    const b = buckets.get(d);
+    if (!b) continue;
+    b.images += item.count;
+    b.batches++;
+    if (item.cost !== undefined) b.estimated += item.cost;
+  }
+  return keys.map((k) => buckets.get(k)!);
+}
 export const COMMON_IMAGE_COSTS = [17, 20, 28] as const;
 
 export interface CostStats {
