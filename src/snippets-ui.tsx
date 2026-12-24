@@ -5,9 +5,12 @@ import {
   ArrowUp,
   Blocks,
   Check,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
   ClipboardCopy,
   Copy,
+  CornerDownRight,
   FolderPlus,
   Layers,
   Pencil,
@@ -32,7 +35,9 @@ import {
   assembleSnippets,
   defaultTargetForCategory,
   freshSnippet,
+  normalizeSubgroups,
   presetFromAssembly,
+  subgroupsForCategory,
   SUGGESTED_CATEGORIES,
   TARGET_LABELS,
 } from "./snippets.ts";
@@ -40,6 +45,8 @@ import { lifetime, stamp } from "./time.ts";
 import type { Run } from "./panel.tsx";
 
 const NEW_CATEGORY_SENTINEL = "__new_category__";
+const NEW_SUBGROUP_SENTINEL = "__new_subgroup__";
+const UNGROUPED_SENTINEL = "__ungrouped__";
 const ALL_TARGETS: SnippetTarget[] = [
   "positive",
   "negative",
@@ -81,6 +88,7 @@ function saveSelection(owner: string, ids: string[]) {
 
 function SnippetEditor({
   init,
+  snippets,
   categories,
   customCategories,
   owner,
@@ -88,6 +96,7 @@ function SnippetEditor({
   run,
 }: {
   init: Snippet;
+  snippets: Snippet[];
   categories: SnippetCategory[];
   customCategories: SnippetCategory[];
   owner: string;
@@ -104,19 +113,51 @@ function SnippetEditor({
   const [newCatName, setNewCatName] = useState(() =>
     !categories.length ? s.category : "",
   );
+  const [creatingSub, setCreatingSub] = useState(false);
+  const [newSubName, setNewSubName] = useState("");
+
+  const activeCatName = creatingCat ? newCatName.trim() : s.category.trim();
+  const availableSubgroups = useMemo(
+    () =>
+      activeCatName
+        ? subgroupsForCategory(activeCatName, snippets, customCategories)
+        : [],
+    [activeCatName, snippets, customCategories],
+  );
 
   const handleCategorySelect = (value: string) => {
     if (value === NEW_CATEGORY_SENTINEL) {
       setCreatingCat(true);
       setNewCatName("");
+      setCreatingSub(false);
+      setNewSubName("");
+      set((prev) => ({ ...prev, subgroup: undefined }));
       return;
     }
     setCreatingCat(false);
-    set({
-      ...s,
+    setCreatingSub(false);
+    setNewSubName("");
+    const nextSubs = subgroupsForCategory(value, snippets, customCategories);
+    set((prev) => ({
+      ...prev,
       category: value,
+      subgroup:
+        prev.subgroup && nextSubs.includes(prev.subgroup)
+          ? prev.subgroup
+          : undefined,
       target: defaultTargetForCategory(value, categories),
-    });
+    }));
+  };
+
+  const handleSubgroupSelect = (value: string) => {
+    if (value === NEW_SUBGROUP_SENTINEL) {
+      setCreatingSub(true);
+      setNewSubName("");
+      return;
+    }
+    setCreatingSub(false);
+    setNewSubName("");
+    set((prev) => ({ ...prev, subgroup: value || undefined }));
   };
 
   const readFromPage = (which: SnippetTarget) =>
@@ -164,21 +205,66 @@ function SnippetEditor({
               const finalCategory = creatingCat
                 ? newCatName.trim()
                 : s.category.trim();
+              const finalSubgroup = creatingSub
+                ? newSubName.trim()
+                : (s.subgroup ?? "").trim();
               if (!s.name.trim()) throw Error("请填写词块名称");
               if (!finalCategory) throw Error("请选择或输入标签名称");
               if (!s.content.trim()) throw Error("请填写提示词内容");
-              if (!customCategories.some((c) => c.name === finalCategory)) {
+              const existingCat = categories.find(
+                (c) => c.name === finalCategory,
+              );
+              const needCatUpdate =
+                !customCategories.some((c) => c.name === finalCategory) ||
+                (Boolean(finalSubgroup) &&
+                  !(existingCat?.subgroups ?? []).includes(finalSubgroup));
+              if (needCatUpdate) {
+                const baseCats = categories.map((c) => ({
+                  name: c.name,
+                  target: c.target,
+                  ...(c.subgroups?.length ? { subgroups: c.subgroups } : {}),
+                }));
+                const nextCats = existingCat
+                  ? baseCats.map((c) =>
+                      c.name === finalCategory
+                        ? {
+                            name: c.name,
+                            target: c.target,
+                            ...(finalSubgroup
+                              ? {
+                                  subgroups: normalizeSubgroups([
+                                    ...(c.subgroups ?? []),
+                                    finalSubgroup,
+                                  ]),
+                                }
+                              : c.subgroups?.length
+                                ? { subgroups: c.subgroups }
+                                : {}),
+                          }
+                        : c,
+                    )
+                  : [
+                      ...baseCats,
+                      {
+                        name: finalCategory,
+                        target: s.target,
+                        ...(finalSubgroup
+                          ? { subgroups: [finalSubgroup] }
+                          : {}),
+                      },
+                    ];
                 await api("saveSnippetCategories", {
                   owner,
-                  categories: [
-                    ...customCategories,
-                    { name: finalCategory, target: s.target },
-                  ],
+                  categories: nextCats,
                 });
               }
               await api("saveSnippet", {
                 owner,
-                s: { ...s, category: finalCategory },
+                s: {
+                  ...s,
+                  category: finalCategory,
+                  subgroup: finalSubgroup || undefined,
+                },
               });
               close();
               return "词块已保存";
@@ -281,6 +367,50 @@ function SnippetEditor({
           </div>
         )}
 
+        {availableSubgroups.length > 0 ? (
+          <>
+            <label>
+              所属小分组（可选）
+              <select
+                aria-label="所属小分组"
+                value={creatingSub ? NEW_SUBGROUP_SENTINEL : (s.subgroup ?? "")}
+                onChange={(e) => handleSubgroupSelect(e.target.value)}
+              >
+                <option value="">不分组（直接归属标签）</option>
+                {availableSubgroups.map((sub) => (
+                  <option key={sub} value={sub}>
+                    {sub}
+                  </option>
+                ))}
+                <option value={NEW_SUBGROUP_SENTINEL}>＋ 新建小分组…</option>
+              </select>
+            </label>
+            {creatingSub && (
+              <label>
+                新小分组名称
+                <input
+                  aria-label="新小分组名称"
+                  value={newSubName}
+                  maxLength={40}
+                  placeholder="如 发型 / 瞳色 / 表情"
+                  onChange={(e) => setNewSubName(e.target.value)}
+                />
+              </label>
+            )}
+          </>
+        ) : (
+          <label>
+            小分组（可选）
+            <input
+              aria-label="小分组（可选）"
+              value={s.subgroup ?? ""}
+              maxLength={40}
+              placeholder="可选，大标签下的细分组，如 发型 / 瞳色 / 氛围光"
+              onChange={(e) => set({ ...s, subgroup: e.target.value })}
+            />
+          </label>
+        )}
+
         <div className="snippet-target-row">
           <small>拼装归属栏位</small>
           <div className="row wrap" style={{ margin: "4px 0 0" }}>
@@ -373,7 +503,19 @@ function SnippetEditor({
   );
 }
 
+function serializeCategories(cats: SnippetCategory[]): SnippetCategory[] {
+  return cats.map((c) => {
+    const subs = normalizeSubgroups(c.subgroups);
+    return {
+      name: c.name,
+      target: c.target,
+      ...(subs.length ? { subgroups: subs } : {}),
+    };
+  });
+}
+
 function CategoryManager({
+  snippets,
   categories,
   customCategories,
   counts,
@@ -381,6 +523,7 @@ function CategoryManager({
   run,
   close,
 }: {
+  snippets: Snippet[];
   categories: SnippetCategory[];
   customCategories: SnippetCategory[];
   counts: Map<string, number>;
@@ -393,13 +536,20 @@ function CategoryManager({
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameTo, setRenameTo] = useState("");
   const [renameTarget, setRenameTarget] = useState<SnippetTarget>("positive");
+  const [expandedCat, setExpandedCat] = useState<string | null>(null);
+  const [newSubName, setNewSubName] = useState("");
+  const [renamingSub, setRenamingSub] = useState<{
+    cat: string;
+    from: string;
+  } | null>(null);
+  const [renameSubTo, setRenameSubTo] = useState("");
 
   const addCategory = (catName: string, catTarget: SnippetTarget) =>
     run(async () => {
       const clean = catName.trim();
       if (!clean) throw Error("请输入标签名称");
       if (categories.some((c) => c.name === clean)) throw Error("该标签已存在");
-      const base = categories.map((c) => ({ name: c.name, target: c.target }));
+      const base = serializeCategories(categories);
       await api("saveSnippetCategories", {
         owner,
         categories: [...base, { name: clean, target: catTarget }],
@@ -414,8 +564,11 @@ function CategoryManager({
         throw Error("该标签下仍有词块，请先改名合并或移走词块");
       await api("saveSnippetCategories", {
         owner,
-        categories: customCategories.filter((c) => c.name !== catName),
+        categories: serializeCategories(
+          customCategories.filter((c) => c.name !== catName),
+        ),
       });
+      if (expandedCat === catName) setExpandedCat(null);
       return "已删除标签「" + catName + "」";
     });
 
@@ -430,10 +583,65 @@ function CategoryManager({
         target: renameTarget,
       });
       setRenaming(null);
+      if (expandedCat === from) setExpandedCat(to);
       return from === to
         ? `已更新标签「${to}」的默认栏位`
         : `已将标签「${from}」更新为「${to}」`;
     });
+
+  const addSubgroup = (catName: string, subName: string) =>
+    run(async () => {
+      const clean = subName.trim();
+      if (!clean) throw Error("请输入小分组名称");
+      const targetCat = categories.find((c) => c.name === catName);
+      if (!targetCat) throw Error("未找到所属标签");
+      if ((targetCat.subgroups ?? []).includes(clean))
+        throw Error("该小分组已存在");
+      const next = serializeCategories(
+        categories.map((c) =>
+          c.name === catName
+            ? { ...c, subgroups: [...(c.subgroups ?? []), clean] }
+            : c,
+        ),
+      );
+      await api("saveSnippetCategories", { owner, categories: next });
+      setNewSubName("");
+      return `已在「${catName}」下添加小分组「${clean}」`;
+    });
+
+  const confirmRenameSub = (catName: string, from: string) =>
+    run(async () => {
+      const to = renameSubTo.trim();
+      if (!to) throw Error("请输入新的小分组名称");
+      await api("renameSnippetSubgroup", {
+        owner,
+        category: catName,
+        from,
+        to,
+      });
+      setRenamingSub(null);
+      return from === to
+        ? "小分组名称未变化"
+        : `已将小分组「${from}」更新为「${to}」`;
+    });
+
+  const removeSub = (catName: string, subName: string, subCount: number) => {
+    if (
+      subCount > 0 &&
+      !confirm(
+        `移除小分组「${subName}」？下属 ${subCount} 个词块会保留在「${catName}」标签下，仅取消小分组归类。`,
+      )
+    )
+      return;
+    run(async () => {
+      await api("removeSnippetSubgroup", {
+        owner,
+        category: catName,
+        subgroup: subName,
+      });
+      return `已移除小分组「${subName}」`;
+    });
+  };
 
   const remainingSuggestions = SUGGESTED_CATEGORIES.filter(
     (s) => !categories.some((c) => c.name === s.name),
@@ -443,7 +651,7 @@ function CategoryManager({
     <section className="cat-manager">
       <div className="row">
         <FolderPlus />
-        <h3>自定义标签管理</h3>
+        <h3>标签与小分组管理</h3>
         <span className="spacer" />
         <button className="icon" aria-label="收起标签管理" onClick={close}>
           <X />
@@ -453,7 +661,7 @@ function CategoryManager({
         <input
           aria-label="新建标签名称"
           maxLength={40}
-          placeholder="新标签名（如 画风、光影、人物）"
+          placeholder="新大标签名（如 画风、人物、光影）"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
@@ -491,69 +699,200 @@ function CategoryManager({
         <div className="cat-list">
           {categories.map((c) => {
             const count = counts.get(c.name) ?? 0;
+            const subs = c.subgroups ?? [];
+            const isExpanded = expandedCat === c.name;
             return (
-              <div className="cat-item" key={c.name}>
-                {renaming === c.name ? (
-                  <div className="cat-edit-row grow">
-                    <input
-                      aria-label="重命名标签"
-                      value={renameTo}
-                      maxLength={40}
-                      onChange={(e) => setRenameTo(e.target.value)}
-                    />
-                    <select
-                      aria-label="标签默认栏位"
-                      value={renameTarget}
-                      onChange={(e) =>
-                        setRenameTarget(e.target.value as SnippetTarget)
-                      }
-                    >
-                      {ALL_TARGETS.map((k) => (
-                        <option key={k} value={k}>
-                          {TARGET_LABELS[k]}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      className="primary"
-                      onClick={() => confirmRename(c.name)}
-                    >
-                      确定
-                    </button>
-                    <button onClick={() => setRenaming(null)}>取消</button>
-                  </div>
-                ) : (
-                  <>
-                    <span className="grow">
-                      {c.name}
-                      <small style={{ display: "inline", marginLeft: 6 }}>
-                        {TARGET_LABELS[c.target]} · {count} 块
+              <div
+                className={"cat-item" + (isExpanded ? " expanded" : "")}
+                key={c.name}
+              >
+                <div className="cat-item-head">
+                  {renaming === c.name ? (
+                    <div className="cat-edit-row grow">
+                      <input
+                        aria-label="重命名标签"
+                        value={renameTo}
+                        maxLength={40}
+                        onChange={(e) => setRenameTo(e.target.value)}
+                      />
+                      <select
+                        aria-label="标签默认栏位"
+                        value={renameTarget}
+                        onChange={(e) =>
+                          setRenameTarget(e.target.value as SnippetTarget)
+                        }
+                      >
+                        {ALL_TARGETS.map((k) => (
+                          <option key={k} value={k}>
+                            {TARGET_LABELS[k]}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        className="primary"
+                        onClick={() => confirmRename(c.name)}
+                      >
+                        确定
+                      </button>
+                      <button onClick={() => setRenaming(null)}>取消</button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="grow cat-item-title">
+                        {c.name}
+                        <small style={{ display: "inline", marginLeft: 6 }}>
+                          {TARGET_LABELS[c.target]} · {count} 块
+                          {subs.length > 0 ? ` · ${subs.length} 组` : ""}
+                        </small>
+                      </span>
+                      <button
+                        type="button"
+                        className={"cat-sub-toggle" + (isExpanded ? " on" : "")}
+                        aria-expanded={isExpanded}
+                        aria-label={"管理 " + c.name + " 的小分组"}
+                        title="展开管理该标签下的小分组"
+                        onClick={() => {
+                          setExpandedCat(isExpanded ? null : c.name);
+                          setNewSubName("");
+                          setRenamingSub(null);
+                        }}
+                      >
+                        {isExpanded ? <ChevronDown /> : <ChevronRight />}
+                        小分组
+                      </button>
+                      <button
+                        className="icon"
+                        title="编辑或改名合并标签"
+                        onClick={() => {
+                          setRenaming(c.name);
+                          setRenameTo(c.name);
+                          setRenameTarget(c.target);
+                        }}
+                      >
+                        <Pencil />
+                      </button>
+                      <button
+                        className="icon danger"
+                        title={
+                          count > 0
+                            ? "标签下仍有词块，可点编辑改名合并或先移走词块"
+                            : "删除空标签"
+                        }
+                        disabled={count > 0}
+                        onClick={() => remove(c.name)}
+                      >
+                        <Trash2 />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                {isExpanded && (
+                  <div className="cat-sub-panel">
+                    <div className="cat-sub-add">
+                      <input
+                        aria-label={"在 " + c.name + " 下新建小分组"}
+                        maxLength={40}
+                        placeholder={`在「${c.name}」下添加小分组（如 发型、表情）`}
+                        value={newSubName}
+                        onChange={(e) => setNewSubName(e.target.value)}
+                      />
+                      <button
+                        className="tonal"
+                        onClick={() => addSubgroup(c.name, newSubName)}
+                      >
+                        <Plus />
+                        添加
+                      </button>
+                    </div>
+                    {subs.length > 0 ? (
+                      <div className="cat-sub-list">
+                        {subs.map((sub) => {
+                          const subCount = snippets.filter(
+                            (x) => x.category === c.name && x.subgroup === sub,
+                          ).length;
+                          const isRenamingThis =
+                            renamingSub?.cat === c.name &&
+                            renamingSub.from === sub;
+                          return (
+                            <div className="cat-sub-item" key={sub}>
+                              {isRenamingThis ? (
+                                <div className="cat-edit-row grow">
+                                  <input
+                                    aria-label="重命名小分组"
+                                    value={renameSubTo}
+                                    maxLength={40}
+                                    onChange={(e) =>
+                                      setRenameSubTo(e.target.value)
+                                    }
+                                  />
+                                  <button
+                                    className="primary"
+                                    onClick={() =>
+                                      confirmRenameSub(c.name, sub)
+                                    }
+                                  >
+                                    确定
+                                  </button>
+                                  <button onClick={() => setRenamingSub(null)}>
+                                    取消
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <CornerDownRight className="cat-sub-arrow" />
+                                  <span className="grow cat-item-title">
+                                    {sub}
+                                    <small
+                                      style={{
+                                        display: "inline",
+                                        marginLeft: 6,
+                                      }}
+                                    >
+                                      {subCount} 块
+                                    </small>
+                                  </span>
+                                  <button
+                                    className="icon"
+                                    aria-label={"重命名小分组 " + sub}
+                                    title="重命名或合并小分组"
+                                    onClick={() => {
+                                      setRenamingSub({
+                                        cat: c.name,
+                                        from: sub,
+                                      });
+                                      setRenameSubTo(sub);
+                                    }}
+                                  >
+                                    <Pencil />
+                                  </button>
+                                  <button
+                                    className="icon danger"
+                                    aria-label={"移除小分组 " + sub}
+                                    title={
+                                      subCount > 0
+                                        ? "移除小分组（保留词块在当前标签下）"
+                                        : "删除空小分组"
+                                    }
+                                    onClick={() =>
+                                      removeSub(c.name, sub, subCount)
+                                    }
+                                  >
+                                    <Trash2 />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <small style={{ marginTop: 6 }}>
+                        暂无小分组；添加后即可在「{c.name}
+                        」大标签下按二级分组筛选与整理词块。
                       </small>
-                    </span>
-                    <button
-                      className="icon"
-                      title="编辑或改名合并标签"
-                      onClick={() => {
-                        setRenaming(c.name);
-                        setRenameTo(c.name);
-                        setRenameTarget(c.target);
-                      }}
-                    >
-                      <Pencil />
-                    </button>
-                    <button
-                      className="icon danger"
-                      title={
-                        count > 0
-                          ? "标签下仍有词块，可点编辑改名合并或先移走词块"
-                          : "删除空标签"
-                      }
-                      disabled={count > 0}
-                      onClick={() => remove(c.name)}
-                    >
-                      <Trash2 />
-                    </button>
-                  </>
+                    )}
+                  </div>
                 )}
               </div>
             );
@@ -561,7 +900,7 @@ function CategoryManager({
         </div>
       ) : (
         <small style={{ marginTop: 8 }}>
-          所有标签均由你自由定制。上方输入标签名或点快捷添加即可开始，已有词块的旧分类会自动归入此处统一管理。
+          所有标签均由你自由定制，每个大标签下还可细分子分组。上方输入标签名或点快捷添加即可开始。
         </small>
       )}
     </section>
@@ -587,6 +926,7 @@ export function SnippetWorkbench({
   );
   const [roleIndex, setRoleIndex] = useState<number>(0);
   const [activeCategory, setActiveCategory] = useState<string>("全部");
+  const [activeSubgroup, setActiveSubgroup] = useState<string>("全部");
   const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<Snippet | null>(null);
   const [manageCats, setManageCats] = useState(false);
@@ -594,6 +934,8 @@ export function SnippetWorkbench({
   useEffect(() => {
     setEditing(null);
     setManageCats(false);
+    setActiveCategory("全部");
+    setActiveSubgroup("全部");
     setSelectedIds(loadSelection(owner));
   }, [owner]);
 
@@ -608,8 +950,18 @@ export function SnippetWorkbench({
       !categories.some((c) => c.name === activeCategory)
     ) {
       setActiveCategory("全部");
+      setActiveSubgroup("全部");
     }
   }, [activeCategory, categories]);
+
+  const activeCategoryObj = useMemo(
+    () =>
+      activeCategory === "全部"
+        ? undefined
+        : categories.find((c) => c.name === activeCategory),
+    [activeCategory, categories],
+  );
+  const activeSubgroups = activeCategoryObj?.subgroups ?? [];
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -618,6 +970,28 @@ export function SnippetWorkbench({
     }
     return map;
   }, [snippets]);
+
+  const { subCounts, ungroupedInActive } = useMemo(() => {
+    const map = new Map<string, number>();
+    let ungrouped = 0;
+    if (activeCategory !== "全部") {
+      for (const s of snippets) {
+        if (s.category !== activeCategory) continue;
+        if (s.subgroup) map.set(s.subgroup, (map.get(s.subgroup) ?? 0) + 1);
+        else ungrouped++;
+      }
+    }
+    return { subCounts: map, ungroupedInActive: ungrouped };
+  }, [activeCategory, snippets]);
+
+  useEffect(() => {
+    if (activeSubgroup === "全部") return;
+    if (activeSubgroup === UNGROUPED_SENTINEL) {
+      if (ungroupedInActive === 0) setActiveSubgroup("全部");
+      return;
+    }
+    if (!activeSubgroups.includes(activeSubgroup)) setActiveSubgroup("全部");
+  }, [activeSubgroup, activeSubgroups, ungroupedInActive]);
 
   const assembled = useMemo(
     () => assembleSnippets(selectedIds, snippets),
@@ -687,6 +1061,7 @@ export function SnippetWorkbench({
     return (
       <SnippetEditor
         init={editing}
+        snippets={snippets}
         categories={categories}
         customCategories={customCategories}
         owner={owner}
@@ -700,8 +1075,18 @@ export function SnippetWorkbench({
   const visible = snippets.filter((s) => {
     if (activeCategory !== "全部" && s.category !== activeCategory)
       return false;
+    if (activeCategory !== "全部" && activeSubgroup !== "全部") {
+      if (activeSubgroup === UNGROUPED_SENTINEL) {
+        if (s.subgroup) return false;
+      } else if (s.subgroup !== activeSubgroup) {
+        return false;
+      }
+    }
     if (!q) return true;
-    return [s.name, s.category, s.content].join(" ").toLowerCase().includes(q);
+    return [s.name, s.category, s.subgroup ?? "", s.content]
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
   });
 
   const newDraftForCurrentCategory = () =>
@@ -709,9 +1094,177 @@ export function SnippetWorkbench({
       activeCategory === "全部" ? (categories[0]?.name ?? "") : activeCategory,
       undefined,
       categories,
+      activeCategory !== "全部" &&
+        activeSubgroup !== "全部" &&
+        activeSubgroup !== UNGROUPED_SENTINEL
+        ? activeSubgroup
+        : "",
     );
 
+  const selectCategory = (cat: string) => {
+    setActiveCategory(cat);
+    setActiveSubgroup("全部");
+  };
+
   const roleTargetLabel = roleIndex < 0 ? "新角色" : `角色 #${roleIndex + 1}`;
+  const showSubgroupSections =
+    activeCategory !== "全部" &&
+    activeSubgroup === "全部" &&
+    activeSubgroups.length > 0 &&
+    !q;
+
+  const groupedSections: { key: string; label: string; items: Snippet[] }[] =
+    showSubgroupSections
+      ? [
+          ...activeSubgroups
+            .map((sub) => ({
+              key: sub,
+              label: sub,
+              items: visible.filter((x) => x.subgroup === sub),
+            }))
+            .filter((sec) => sec.items.length > 0),
+          ...(visible.some((x) => !x.subgroup)
+            ? [
+                {
+                  key: UNGROUPED_SENTINEL,
+                  label: "未分组",
+                  items: visible.filter((x) => !x.subgroup),
+                },
+              ]
+            : []),
+        ]
+      : [];
+
+  const renderSnippetCard = (item: Snippet) => {
+    const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
+    const picked = orderIndex >= 0;
+    const tone = targetTone(item.target);
+    const cls = targetClass(item.target);
+    const isChar =
+      item.target === "character" || item.target === "characterNegative";
+    return (
+      <section
+        key={item.id}
+        className={"snippet-card" + (picked ? " picked" + cls : "")}
+      >
+        <div className="row card-head">
+          <button
+            type="button"
+            aria-pressed={picked}
+            aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
+            className={"snippet-pick" + (picked ? " on" + cls : "")}
+            onClick={() => toggleSelect(item.id)}
+          >
+            {picked ? `#${orderIndex + 1}` : <Plus />}
+          </button>
+          <div
+            className="grow snippet-click-area"
+            onClick={() => toggleSelect(item.id)}
+          >
+            <strong>{item.name}</strong>
+            <div className="preset-meta">
+              <span className={"tag-pill " + tone}>{item.category}</span>
+              {item.subgroup && (
+                <span className="tag-pill subgroup-pill">{item.subgroup}</span>
+              )}
+              {item.target !== "positive" &&
+                item.category !== TARGET_LABELS[item.target] && (
+                  <span className={"tag-pill " + tone}>
+                    {TARGET_LABELS[item.target]}
+                  </span>
+                )}
+              {item.updatedAt && (
+                <span className="tag-pill" title={lifetime(item)}>
+                  {stamp(item.updatedAt)}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="preset-actions">
+            <button
+              className="icon"
+              title="编辑"
+              onClick={() => setEditing(item)}
+            >
+              <Pencil />
+            </button>
+            <button
+              className="icon"
+              title="复制"
+              onClick={() =>
+                setEditing({
+                  ...item,
+                  id: uid(),
+                  rev: uid(),
+                  history: [],
+                  createdAt: undefined,
+                  updatedAt: undefined,
+                  name: item.name + " 副本",
+                })
+              }
+            >
+              <Copy />
+            </button>
+            <button
+              className="icon danger"
+              title="删除"
+              onClick={() => {
+                if (confirm("删除词块「" + item.name + "」？"))
+                  run(async () => {
+                    await api("saveSnippet", {
+                      owner,
+                      s: { ...item, deleted: true },
+                    });
+                    if (picked)
+                      updateSelected(selectedIds.filter((x) => x !== item.id));
+                  });
+              }}
+            >
+              <Trash2 />
+            </button>
+          </div>
+        </div>
+
+        <div
+          className="preset-snippet snippet-click-area"
+          onClick={() => toggleSelect(item.id)}
+        >
+          {item.content}
+        </div>
+
+        <div className="row">
+          <small>
+            {picked ? `已在拼装台第 ${orderIndex + 1} 位` : "点击卡片加入拼装"}
+          </small>
+          <span className="spacer" />
+          <button
+            className="link"
+            onClick={() =>
+              applyToPage(
+                {
+                  positive:
+                    item.target === "positive" ? item.content : undefined,
+                  negative:
+                    item.target === "negative" ? item.content : undefined,
+                  character:
+                    item.target === "character" ? item.content : undefined,
+                  characterNegative:
+                    item.target === "characterNegative"
+                      ? item.content
+                      : undefined,
+                  roleIndex,
+                },
+                "append",
+                `已追加「${item.name}」到${isChar ? roleTargetLabel : "生图页"}`,
+              )
+            }
+          >
+            {isChar ? `+ 追加到${roleTargetLabel}` : "+ 追加到页面"}
+          </button>
+        </div>
+      </section>
+    );
+  };
 
   return (
     <>
@@ -738,6 +1291,7 @@ export function SnippetWorkbench({
 
       {manageCats && (
         <CategoryManager
+          snippets={snippets}
           categories={categories}
           customCategories={customCategories}
           counts={counts}
@@ -808,7 +1362,11 @@ export function SnippetWorkbench({
                 >
                   <span className="assembly-index">{idx + 1}</span>
                   <span className="assembly-label">
-                    <b>{item.category}</b> · {item.name}
+                    <b>
+                      {item.category}
+                      {item.subgroup ? ` / ${item.subgroup}` : ""}
+                    </b>{" "}
+                    · {item.name}
                   </span>
                   <button
                     className="icon"
@@ -964,7 +1522,7 @@ export function SnippetWorkbench({
         <div className="filter-bar" role="tablist" aria-label="词块标签筛选">
           <button
             className={"pill-tab" + (activeCategory === "全部" ? " on" : "")}
-            onClick={() => setActiveCategory("全部")}
+            onClick={() => selectCategory("全部")}
           >
             全部 ({snippets.length})
           </button>
@@ -984,7 +1542,7 @@ export function SnippetWorkbench({
                         ? " char-neg-pill"
                         : "")
                 }
-                onClick={() => setActiveCategory(c.name)}
+                onClick={() => selectCategory(c.name)}
               >
                 {c.name}
                 {count > 0 ? ` (${count})` : ""}
@@ -994,12 +1552,58 @@ export function SnippetWorkbench({
         </div>
       )}
 
+      {activeCategory !== "全部" && activeSubgroups.length > 0 && (
+        <div
+          className="subgroup-bar"
+          role="tablist"
+          aria-label="词块小分组筛选"
+        >
+          <span className="subgroup-bar-icon" aria-hidden="true">
+            <CornerDownRight />
+          </span>
+          <button
+            className={
+              "pill-tab sub-pill" + (activeSubgroup === "全部" ? " on" : "")
+            }
+            onClick={() => setActiveSubgroup("全部")}
+          >
+            全部 ({counts.get(activeCategory) ?? 0})
+          </button>
+          {activeSubgroups.map((sub) => {
+            const subCount = subCounts.get(sub) ?? 0;
+            return (
+              <button
+                key={sub}
+                className={
+                  "pill-tab sub-pill" + (activeSubgroup === sub ? " on" : "")
+                }
+                onClick={() => setActiveSubgroup(sub)}
+              >
+                {sub}
+                {subCount > 0 ? ` (${subCount})` : ""}
+              </button>
+            );
+          })}
+          {ungroupedInActive > 0 && (
+            <button
+              className={
+                "pill-tab sub-pill" +
+                (activeSubgroup === UNGROUPED_SENTINEL ? " on" : "")
+              }
+              onClick={() => setActiveSubgroup(UNGROUPED_SENTINEL)}
+            >
+              未分组 ({ungroupedInActive})
+            </button>
+          )}
+        </div>
+      )}
+
       {snippets.length >= 4 && (
         <div className="search-box">
           <Search />
           <input
             aria-label="搜索词块"
-            placeholder="搜索词块名称、标签或提示词…"
+            placeholder="搜索词块名称、标签、小分组或提示词…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1022,7 +1626,7 @@ export function SnippetWorkbench({
           </div>
           <h2>把常用提示词拆成积木存起来</h2>
           <p>
-            按你的习惯自由创建自定义标签分类保存，拼装时按行自动换行衔接，方便逐行修改。
+            按你的习惯自由创建大标签与二级小分组分类保存，拼装时按行自动换行衔接，方便逐行修改。
           </p>
           <button onClick={() => setEditing(newDraftForCurrentCategory())}>
             <Plus />
@@ -1036,7 +1640,10 @@ export function SnippetWorkbench({
           <p>
             {query
               ? `未找到匹配「${query}」的词块`
-              : `「${activeCategory}」标签下还没有词块`}
+              : activeSubgroup !== "全部" &&
+                  activeSubgroup !== UNGROUPED_SENTINEL
+                ? `「${activeCategory} / ${activeSubgroup}」下还没有词块`
+                : `「${activeCategory}」标签下还没有词块`}
           </p>
           <div className="row" style={{ justifyContent: "center" }}>
             {query ? (
@@ -1044,144 +1651,36 @@ export function SnippetWorkbench({
             ) : (
               <button onClick={() => setEditing(newDraftForCurrentCategory())}>
                 <Plus />
-                在「{activeCategory}」下新建词块
+                在「
+                {activeSubgroup !== "全部" &&
+                activeSubgroup !== UNGROUPED_SENTINEL
+                  ? `${activeCategory} / ${activeSubgroup}`
+                  : activeCategory}
+                」下新建词块
               </button>
             )}
           </div>
         </section>
       )}
 
-      {visible.map((item) => {
-        const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
-        const picked = orderIndex >= 0;
-        const tone = targetTone(item.target);
-        const cls = targetClass(item.target);
-        const isChar =
-          item.target === "character" || item.target === "characterNegative";
-        return (
-          <section
-            key={item.id}
-            className={"snippet-card" + (picked ? " picked" + cls : "")}
-          >
-            <div className="row">
-              <button
-                type="button"
-                aria-pressed={picked}
-                aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
-                className={"snippet-pick" + (picked ? " on" + cls : "")}
-                onClick={() => toggleSelect(item.id)}
-              >
-                {picked ? `#${orderIndex + 1}` : <Plus />}
-              </button>
-              <div
-                className="grow snippet-click-area"
-                onClick={() => toggleSelect(item.id)}
-              >
-                <strong>{item.name}</strong>
-                <div className="preset-meta">
-                  <span className={"tag-pill " + tone}>{item.category}</span>
-                  {item.target !== "positive" &&
-                    item.category !== TARGET_LABELS[item.target] && (
-                      <span className={"tag-pill " + tone}>
-                        {TARGET_LABELS[item.target]}
-                      </span>
-                    )}
-                  {item.updatedAt && (
-                    <span className="tag-pill" title={lifetime(item)}>
-                      {stamp(item.updatedAt)}
-                    </span>
-                  )}
-                </div>
-              </div>
-              <div className="preset-actions">
+      {showSubgroupSections
+        ? groupedSections.map((sec) => (
+            <div className="subgroup-section" key={sec.key}>
+              <div className="subgroup-heading">
                 <button
-                  className="icon"
-                  title="编辑"
-                  onClick={() => setEditing(item)}
+                  type="button"
+                  className="subgroup-heading-btn"
+                  onClick={() => setActiveSubgroup(sec.key)}
                 >
-                  <Pencil />
-                </button>
-                <button
-                  className="icon"
-                  title="复制"
-                  onClick={() =>
-                    setEditing({
-                      ...item,
-                      id: uid(),
-                      rev: uid(),
-                      history: [],
-                      createdAt: undefined,
-                      updatedAt: undefined,
-                      name: item.name + " 副本",
-                    })
-                  }
-                >
-                  <Copy />
-                </button>
-                <button
-                  className="icon danger"
-                  title="删除"
-                  onClick={() => {
-                    if (confirm("删除词块「" + item.name + "」？"))
-                      run(async () => {
-                        await api("saveSnippet", {
-                          owner,
-                          s: { ...item, deleted: true },
-                        });
-                        if (picked)
-                          updateSelected(
-                            selectedIds.filter((x) => x !== item.id),
-                          );
-                      });
-                  }}
-                >
-                  <Trash2 />
+                  <CornerDownRight />
+                  <span>{sec.label}</span>
+                  <em>{sec.items.length}</em>
                 </button>
               </div>
+              {sec.items.map(renderSnippetCard)}
             </div>
-
-            <div
-              className="preset-snippet snippet-click-area"
-              onClick={() => toggleSelect(item.id)}
-            >
-              {item.content}
-            </div>
-
-            <div className="row">
-              <small>
-                {picked
-                  ? `已在拼装台第 ${orderIndex + 1} 位`
-                  : "点击卡片加入拼装"}
-              </small>
-              <span className="spacer" />
-              <button
-                className="link"
-                onClick={() =>
-                  applyToPage(
-                    {
-                      positive:
-                        item.target === "positive" ? item.content : undefined,
-                      negative:
-                        item.target === "negative" ? item.content : undefined,
-                      character:
-                        item.target === "character" ? item.content : undefined,
-                      characterNegative:
-                        item.target === "characterNegative"
-                          ? item.content
-                          : undefined,
-                      roleIndex,
-                    },
-                    "append",
-                    `已追加「${item.name}」到${isChar ? roleTargetLabel : "生图页"}`,
-                  )
-                }
-              >
-                {isChar ? `+ 追加到${roleTargetLabel}` : "+ 追加到页面"}
-              </button>
-            </div>
-          </section>
-        );
-      })}
+          ))
+        : visible.map(renderSnippetCard)}
     </>
   );
 }

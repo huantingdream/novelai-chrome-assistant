@@ -140,8 +140,8 @@ function takeVersion<T extends Preset | Prefs | Snippet>(
 }
 const label = (name: string, n: number) =>
   name.slice(0, 100) + " · 导入副本" + (n > 1 ? " " + n : "");
-const snippetKey = (s: Pick<Snippet, "category" | "name">) =>
-  s.category + "\0" + s.name;
+const snippetKey = (s: Pick<Snippet, "category" | "subgroup" | "name">) =>
+  s.category + "\0" + (s.subgroup ?? "") + "\0" + s.name;
 export function prepareImport(local: User, data: Backup, choice: Choices) {
   const foreign = data.owner !== local.owner;
   const wantSnippets = choice.snippets ?? choice.presets;
@@ -266,13 +266,21 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
       let duplicate = false;
       while (
         sUsedNames.has(
-          snippetKey({ category: x.category, name: label(x.name, n) }),
+          snippetKey({
+            category: x.category,
+            subgroup: x.subgroup,
+            name: label(x.name, n),
+          }),
         )
       ) {
         const copy =
           snippets[
             sUsedNames.get(
-              snippetKey({ category: x.category, name: label(x.name, n) }),
+              snippetKey({
+                category: x.category,
+                subgroup: x.subgroup,
+                name: label(x.name, n),
+              }),
             )!
           ];
         if (sameVersion(copy, { ...x, id: copy.id, name: copy.name })) {

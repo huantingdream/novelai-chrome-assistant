@@ -101,12 +101,14 @@ const categoryName = z.string().trim().min(1).max(40);
 export const snippetCategory = z.object({
   name: categoryName,
   target: snippetTarget,
+  subgroups: categoryName.array().max(64).optional(),
 });
 export type SnippetCategory = z.infer<typeof snippetCategory>;
 export const snippet = z.object({
   id: z.uuid(),
   name,
   category: categoryName,
+  subgroup: z.string().trim().max(40).optional(),
   target: snippetTarget,
   content: text,
   rev: z.uuid(),

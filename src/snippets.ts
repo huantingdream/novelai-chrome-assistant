@@ -39,6 +39,15 @@ export function defaultTargetForCategory(
   return /反向|负面|negative|\buc\b/i.test(clean) ? "negative" : "positive";
 }
 
+export function normalizeSubgroups(subgroups?: string[]): string[] {
+  const seen = new Set<string>();
+  for (const raw of subgroups ?? []) {
+    const clean = raw.trim();
+    if (clean) seen.add(clean);
+  }
+  return Array.from(seen);
+}
+
 export function allCategories(
   snippets: Snippet[],
   custom?: SnippetCategory[],
@@ -46,25 +55,68 @@ export function allCategories(
   const seen = new Map<string, SnippetCategory>();
   for (const c of custom ?? []) {
     const name = c.name.trim();
-    if (name && !seen.has(name)) seen.set(name, { name, target: c.target });
+    if (!name) continue;
+    const subs = normalizeSubgroups(c.subgroups);
+    if (!seen.has(name)) {
+      seen.set(name, {
+        name,
+        target: c.target,
+        ...(subs.length ? { subgroups: subs } : {}),
+      });
+    } else if (subs.length) {
+      const prev = seen.get(name)!;
+      const merged = normalizeSubgroups([...(prev.subgroups ?? []), ...subs]);
+      seen.set(name, {
+        ...prev,
+        ...(merged.length ? { subgroups: merged } : {}),
+      });
+    }
   }
   for (const s of snippets) {
     if (s.deleted) continue;
     const name = s.category.trim();
-    if (name && !seen.has(name)) seen.set(name, { name, target: s.target });
+    if (!name) continue;
+    const sub = s.subgroup?.trim();
+    const existing = seen.get(name);
+    if (!existing) {
+      seen.set(name, {
+        name,
+        target: s.target,
+        ...(sub ? { subgroups: [sub] } : {}),
+      });
+    } else if (sub && !(existing.subgroups ?? []).includes(sub)) {
+      seen.set(name, {
+        ...existing,
+        subgroups: [...(existing.subgroups ?? []), sub],
+      });
+    }
   }
   return Array.from(seen.values());
+}
+
+export function subgroupsForCategory(
+  category: string,
+  snippets: Snippet[],
+  custom?: SnippetCategory[],
+): string[] {
+  const clean = category.trim();
+  if (!clean) return [];
+  const found = allCategories(snippets, custom).find((c) => c.name === clean);
+  return found?.subgroups ?? [];
 }
 
 export function freshSnippet(
   category = "",
   target?: SnippetTarget,
   custom?: SnippetCategory[],
+  subgroup = "",
 ): Snippet {
+  const cleanSub = subgroup.trim();
   return {
     id: crypto.randomUUID(),
     name: "",
     category,
+    ...(cleanSub ? { subgroup: cleanSub } : {}),
     target: target ?? defaultTargetForCategory(category, custom),
     content: "",
     rev: crypto.randomUUID(),
@@ -74,12 +126,16 @@ export function freshSnippet(
 
 export function sanitizeSnippet(input: Snippet): Snippet {
   const s = snippet.parse(input);
-  return {
+  const sub = s.subgroup?.trim();
+  const out: Snippet = {
     ...s,
     name: s.name.trim(),
     category: s.category.trim(),
     content: normalizePromptLines(s.content),
   };
+  if (sub) out.subgroup = sub;
+  else delete out.subgroup;
+  return out;
 }
 
 // Normalize line endings, convert non-breaking spaces, trim per-line padding,

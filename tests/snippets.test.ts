@@ -7,12 +7,16 @@ import {
   mergePromptText,
   normalizePromptLines,
   presetFromAssembly,
+  sanitizeSnippet,
+  subgroupsForCategory,
 } from "../src/snippets.ts";
 import { defaults, change, type Snippet } from "../src/model.ts";
 import {
   saveSnippet,
   saveSnippetCategories,
   renameSnippetCategory,
+  renameSnippetSubgroup,
+  removeSnippetSubgroup,
   type User,
 } from "../src/db.ts";
 import { merge, resolveVersion } from "../src/merge.ts";
@@ -251,4 +255,124 @@ test("snippets merge, resolve conflicts, redact tombstones, and round-trip via b
     strategy: "both",
   });
   assert.equal(again.snippetSkipped, 1);
+});
+
+test("snippet subgroups support hierarchy, rename/merge, safe dissolve, tombstone redaction, and backup isolation", () => {
+  const u = makeUser();
+  saveSnippetCategories(u, [
+    {
+      name: "外貌",
+      target: "positive",
+      subgroups: ["发型", "瞳色", "预置空组"],
+    },
+  ]);
+  const hair = {
+    ...freshSnippet("外貌", "positive", u.settings.snippetCategories, " 发型 "),
+    name: "银长直",
+    content: "silver hair, long hair",
+  };
+  const eyes = {
+    ...freshSnippet("外貌", "positive", u.settings.snippetCategories, "瞳色"),
+    name: "红瞳",
+    content: "red eyes",
+  };
+  const emptySubSnippet = sanitizeSnippet({
+    ...freshSnippet("外貌", "positive"),
+    name: "无分组词",
+    subgroup: "   ",
+    content: "smile",
+  });
+  assert.equal(emptySubSnippet.subgroup, undefined);
+
+  saveSnippet(u, hair);
+  saveSnippet(u, eyes);
+  saveSnippet(u, emptySubSnippet);
+
+  assert.deepEqual(
+    subgroupsForCategory("外貌", u.snippets!, u.settings.snippetCategories),
+    ["发型", "瞳色", "预置空组"],
+  );
+
+  // Rename subgroup updates matching snippets and preserves others
+  renameSnippetSubgroup(u, "外貌", "发型", "发色与发型");
+  assert.equal(
+    u.snippets!.find((s) => s.id === hair.id)?.subgroup,
+    "发色与发型",
+  );
+  assert.equal(u.snippets!.find((s) => s.id === eyes.id)?.subgroup, "瞳色");
+  assert.deepEqual(
+    subgroupsForCategory("外貌", u.snippets!, u.settings.snippetCategories),
+    ["发色与发型", "瞳色", "预置空组"],
+  );
+
+  // Merge subgroup into another existing subgroup
+  renameSnippetSubgroup(u, "外貌", "瞳色", "发色与发型");
+  assert.equal(
+    u.snippets!.find((s) => s.id === eyes.id)?.subgroup,
+    "发色与发型",
+  );
+  assert.deepEqual(
+    subgroupsForCategory("外貌", u.snippets!, u.settings.snippetCategories),
+    ["发色与发型", "预置空组"],
+  );
+
+  // Renaming parent category preserves & merges subgroups
+  renameSnippetCategory(u, "外貌", "角色外貌", "character");
+  assert.equal(u.snippets!.find((s) => s.id === hair.id)?.category, "角色外貌");
+  assert.equal(
+    u.snippets!.find((s) => s.id === hair.id)?.subgroup,
+    "发色与发型",
+  );
+  assert.deepEqual(
+    subgroupsForCategory("角色外貌", u.snippets!, u.settings.snippetCategories),
+    ["发色与发型", "预置空组"],
+  );
+
+  // Dissolving a subgroup keeps all snippets safely under parent category
+  removeSnippetSubgroup(u, "角色外貌", "发色与发型");
+  assert.equal(u.snippets!.find((s) => s.id === hair.id)?.category, "角色外貌");
+  assert.equal(u.snippets!.find((s) => s.id === hair.id)?.subgroup, undefined);
+  assert.deepEqual(
+    subgroupsForCategory("角色外貌", u.snippets!, u.settings.snippetCategories),
+    ["预置空组"],
+  );
+
+  // Tombstone redaction strips private subgroup names
+  const deletedSecret = change({
+    ...freshSnippet("私密大类", "positive", undefined, "私密小分组"),
+    name: "私密词",
+    content: "secret tag",
+    deleted: true,
+  });
+  const syncRaw = syncData(makeUser([deletedSecret]), [], {
+    config: true,
+    stats: false,
+  });
+  assert.doesNotMatch(syncRaw, /私密大类|私密小分组|私密词|secret tag/);
+
+  // Same snippet name in two different subgroups under the same tag never collides on import
+  const a = {
+    ...freshSnippet("光影", "positive", undefined, "日间"),
+    name: "柔和",
+    content: "soft daylight",
+  };
+  const b = {
+    ...freshSnippet("光影", "positive", undefined, "夜间"),
+    name: "柔和",
+    content: "soft moonlight",
+  };
+  const exported = backup(makeUser([a, b]), []);
+  const parsed = readBackup(exported);
+  const imported = prepareImport(makeUser([a]), parsed, {
+    presets: false,
+    snippets: true,
+    settings: false,
+    stats: false,
+    selected: false,
+    foreign: false,
+    strategy: "both",
+  });
+  assert.equal(imported.snippetSkipped, 1);
+  assert.equal(imported.snippetAdded, 1);
+  assert.equal(imported.next.snippets?.length, 2);
 });

@@ -263,8 +263,8 @@ function Editor({
             </datalist>
           </label>
           <label
-            className="row"
-            style={{ alignSelf: "end", margin: "10px 0 16px" }}
+            className="row notify-box"
+            style={{ alignSelf: "end", margin: "10px 0" }}
           >
             <input
               type="checkbox"
@@ -1253,7 +1253,7 @@ function App() {
                             }
                             key={p.id}
                           >
-                            <div className="row">
+                            <div className="row card-head">
                               <span className={"badge b" + (i % 3)}>
                                 <SlidersHorizontal />
                               </span>

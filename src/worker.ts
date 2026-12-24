@@ -27,6 +27,8 @@ import {
   saveSnippet,
   saveSnippetCategories,
   renameSnippetCategory,
+  renameSnippetSubgroup,
+  removeSnippetSubgroup,
   configure,
   user,
 } from "./db.ts";
@@ -154,6 +156,29 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
           String(m.from ?? ""),
           String(m.to ?? ""),
           m.target || undefined,
+        ),
+      );
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "renameSnippetSubgroup") {
+      const res = await edit(owner, (u) =>
+        renameSnippetSubgroup(
+          u,
+          String(m.category ?? ""),
+          String(m.from ?? ""),
+          String(m.to ?? ""),
+        ),
+      );
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "removeSnippetSubgroup") {
+      const res = await edit(owner, (u) =>
+        removeSnippetSubgroup(
+          u,
+          String(m.category ?? ""),
+          String(m.subgroup ?? ""),
         ),
       );
       scheduleChromeSync();

@@ -13,6 +13,7 @@ export function redactSnippet(s: Snippet): Snippet {
         ...s,
         name: "已删除",
         category: "已删除",
+        subgroup: undefined,
         content: "",
       })
     : sanitizeSnippet(s);

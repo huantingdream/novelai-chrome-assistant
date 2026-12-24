@@ -814,7 +814,13 @@ try {
       await panel.getByRole("tablist", { name: "词块标签筛选" }).count(),
       0,
     );
-    const createSnippet = async (name, category, content, targetBtn) => {
+    const createSnippet = async (
+      name,
+      category,
+      content,
+      targetBtn,
+      subgroup = "",
+    ) => {
       await press("新建词块");
       await panel.getByLabel("词块名称").fill(name);
       const selectLoc = panel.getByLabel("所属标签");
@@ -830,6 +836,22 @@ try {
       } else {
         await panel.getByLabel("自定义标签").fill(category);
       }
+      if (subgroup) {
+        const subSelect = panel.getByLabel("所属小分组");
+        if ((await subSelect.count()) > 0) {
+          const hasSub =
+            (await subSelect.locator(`option[value="${subgroup}"]`).count()) >
+            0;
+          if (hasSub) {
+            await subSelect.selectOption(subgroup);
+          } else {
+            await subSelect.selectOption("__new_subgroup__");
+            await panel.getByLabel("新小分组名称").fill(subgroup);
+          }
+        } else {
+          await panel.getByLabel("小分组（可选）").fill(subgroup);
+        }
+      }
       if (targetBtn)
         await panel
           .getByRole("button", { name: targetBtn, exact: true })
@@ -843,8 +865,8 @@ try {
     };
     await createSnippet("淡彩水彩", "画风", "watercolor, soft lighting");
     await createSnippet("俯视镜头", "视角", "from above, dynamic angle");
-    await createSnippet("银发", "外貌", "silver hair");
-    await createSnippet("红瞳", "外貌", "red eyes");
+    await createSnippet("银发", "外貌", "silver hair", undefined, "发型");
+    await createSnippet("红瞳", "外貌", "red eyes", undefined, "瞳色");
     await createSnippet(
       "基础去畸形",
       "反向词",
@@ -864,6 +886,91 @@ try {
       .getByRole("tablist", { name: "词块标签筛选" })
       .innerText();
     assert.doesNotMatch(tagTabsText, /服装|姿势|场景|质量词/);
+    // Verify second-level subgroup bar under "外貌" and subgroup filtering + search
+    await panel
+      .getByRole("tablist", { name: "词块标签筛选" })
+      .getByRole("button", { name: /外貌/ })
+      .click();
+    const subBar = panel.getByRole("tablist", { name: "词块小分组筛选" });
+    await subBar.waitFor();
+    assert.match(await subBar.innerText(), /发型[\s\S]*瞳色/);
+    assert.equal(await panel.locator(".subgroup-heading").count(), 2);
+    await subBar.getByRole("button", { name: /发型/ }).click();
+    assert.equal(await panel.locator(".snippet-card").count(), 1);
+    assert.match(
+      await panel.locator(".snippet-card").first().innerText(),
+      /银发/,
+    );
+    // Verify search matches subgroup name & search box icon never overlaps input text
+    await panel
+      .getByRole("tablist", { name: "词块标签筛选" })
+      .getByRole("button", { name: /全部/ })
+      .click();
+    await panel.setViewportSize({ width: 360, height: 820 });
+    const snippetSearch = panel.getByLabel("搜索词块");
+    await snippetSearch.fill("瞳色");
+    assert.equal(await panel.locator(".snippet-card").count(), 1);
+    assert.match(
+      await panel.locator(".snippet-card").first().innerText(),
+      /红瞳/,
+    );
+    const searchGeom = await panel.locator(".search-box").evaluate((box) => {
+      const svg = box.querySelector("svg")?.getBoundingClientRect();
+      const input = box.querySelector("input");
+      const inputRect = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      const clearBtn = box.querySelector("button")?.getBoundingClientRect();
+      return {
+        svgRight: svg.right,
+        textLeft: inputRect.left + parseFloat(style.paddingLeft),
+        textRight: inputRect.right - parseFloat(style.paddingRight),
+        clearLeft: clearBtn.left,
+        svgCenterY: svg.top + svg.height / 2,
+        inputCenterY: inputRect.top + inputRect.height / 2,
+        overflowX:
+          document.documentElement.scrollWidth >
+          document.documentElement.clientWidth,
+      };
+    });
+    assert.ok(
+      searchGeom.textLeft >= searchGeom.svgRight + 4,
+      `search icon overlaps text: ${JSON.stringify(searchGeom)}`,
+    );
+    assert.ok(
+      searchGeom.clearLeft >= searchGeom.textRight,
+      `clear button overlaps text: ${JSON.stringify(searchGeom)}`,
+    );
+    assert.ok(
+      Math.abs(searchGeom.svgCenterY - searchGeom.inputCenterY) <= 2,
+      `search icon misaligned vertically: ${JSON.stringify(searchGeom)}`,
+    );
+    assert.equal(searchGeom.overflowX, false);
+    await panel.getByRole("button", { name: "清空词块搜索" }).click();
+    // Verify subgroup management inside Tag Manager (add + rename)
+    await panel.getByRole("button", { name: "标签", exact: true }).click();
+    await panel.getByRole("button", { name: "管理 外貌 的小分组" }).click();
+    await panel.getByLabel("在 外貌 下新建小分组").fill("表情");
+    await panel
+      .locator(".cat-sub-add")
+      .getByRole("button", { name: "添加" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已在外貌下添加小分组" })
+      .or(panel.getByRole("status").filter({ hasText: "「表情」" }))
+      .waitFor();
+    await panel.getByRole("button", { name: "重命名小分组 表情" }).click();
+    await panel.getByLabel("重命名小分组", { exact: true }).fill("神态");
+    await panel
+      .locator(".cat-sub-item")
+      .getByRole("button", { name: "确定" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "更新为「神态」" })
+      .waitFor();
+    await panel.getByRole("button", { name: "收起标签管理" }).click();
+    await panel.setViewportSize({ width: 960, height: 820 });
     // Inject a synthetic character prompt box and use realistic ProseMirror <p> blocks on base prompt
     await page.evaluate(() => {
       const baseEl = document.querySelector(

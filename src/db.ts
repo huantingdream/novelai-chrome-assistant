@@ -12,7 +12,11 @@ import {
   type SnippetCategory,
   type SnippetTarget,
 } from "./model.ts";
-import { allCategories, sanitizeSnippet } from "./snippets.ts";
+import {
+  allCategories,
+  normalizeSubgroups,
+  sanitizeSnippet,
+} from "./snippets.ts";
 import type { Meter } from "./wire.ts";
 export const db =
   typeof indexedDB !== "undefined"
@@ -124,7 +128,24 @@ export function saveSnippetCategories(u: User, categories: SnippetCategory[]) {
   const parsed = snippetCategory.array().max(64).parse(categories);
   const dedup = new Map<string, SnippetCategory>();
   for (const c of parsed) {
-    if (!dedup.has(c.name)) dedup.set(c.name, c);
+    const subs = normalizeSubgroups(c.subgroups);
+    const existing = dedup.get(c.name);
+    if (!existing) {
+      dedup.set(c.name, {
+        name: c.name,
+        target: c.target,
+        ...(subs.length ? { subgroups: subs } : {}),
+      });
+    } else if (subs.length) {
+      const merged = normalizeSubgroups([
+        ...(existing.subgroups ?? []),
+        ...subs,
+      ]);
+      dedup.set(c.name, {
+        ...existing,
+        ...(merged.length ? { subgroups: merged } : {}),
+      });
+    }
   }
   const next = Array.from(dedup.values());
   const updated: Prefs = { ...u.settings };
@@ -159,12 +180,31 @@ export function renameSnippetCategory(
   const mapped: SnippetCategory[] = [];
   const seen = new Set<string>();
   for (const c of source) {
-    const next =
-      c.name === from ? { name: to, target: validTarget ?? c.target } : c;
+    const subs = normalizeSubgroups(c.subgroups);
+    const next: SnippetCategory =
+      c.name === from
+        ? {
+            name: to,
+            target: validTarget ?? c.target,
+            ...(subs.length ? { subgroups: subs } : {}),
+          }
+        : {
+            name: c.name,
+            target: c.target,
+            ...(subs.length ? { subgroups: subs } : {}),
+          };
     if (seen.has(next.name)) {
-      if (c.name === from && validTarget) {
-        const idx = mapped.findIndex((x) => x.name === next.name);
-        if (idx >= 0) mapped[idx] = { ...mapped[idx], target: validTarget };
+      const idx = mapped.findIndex((x) => x.name === next.name);
+      if (idx >= 0) {
+        const mergedSubs = normalizeSubgroups([
+          ...(mapped[idx].subgroups ?? []),
+          ...(next.subgroups ?? []),
+        ]);
+        mapped[idx] = {
+          ...mapped[idx],
+          ...(c.name === from && validTarget ? { target: validTarget } : {}),
+          ...(mergedSubs.length ? { subgroups: mergedSubs } : {}),
+        };
       }
       continue;
     }
@@ -178,6 +218,69 @@ export function renameSnippetCategory(
       "positive";
     mapped.push({ name: to, target: fallbackTarget });
   }
+  saveSnippetCategories(u, mapped);
+}
+export function renameSnippetSubgroup(
+  u: User,
+  categoryName: string,
+  oldSubgroup: string,
+  newSubgroup: string,
+) {
+  const cat = categoryName.trim(),
+    from = oldSubgroup.trim(),
+    to = newSubgroup.trim();
+  if (!cat) throw Error("请指定所属标签");
+  if (!from || !to) throw Error("请填写小分组名称");
+  if (to.length > 40) throw Error("小分组名称最多 40 个字");
+  if (from === to) return;
+  const now = Date.now();
+  u.snippets = (u.snippets ?? []).map((s) =>
+    !s.deleted && s.category === cat && s.subgroup === from
+      ? change({ ...s, subgroup: to, updatedAt: now })
+      : s,
+  );
+  const base = allCategories(u.snippets ?? [], u.settings.snippetCategories);
+  const mapped = base.map((c) => {
+    if (c.name !== cat) return c;
+    const nextSubs = normalizeSubgroups([
+      ...(c.subgroups ?? []).map((g) => (g === from ? to : g)),
+      to,
+    ]);
+    return {
+      name: c.name,
+      target: c.target,
+      ...(nextSubs.length ? { subgroups: nextSubs } : {}),
+    };
+  });
+  saveSnippetCategories(u, mapped);
+}
+export function removeSnippetSubgroup(
+  u: User,
+  categoryName: string,
+  subgroupName: string,
+) {
+  const cat = categoryName.trim(),
+    sub = subgroupName.trim();
+  if (!cat || !sub) throw Error("请指定要移除的小分组");
+  const now = Date.now();
+  u.snippets = (u.snippets ?? []).map((s) => {
+    if (s.deleted || s.category !== cat || s.subgroup !== sub) return s;
+    const next: Snippet = { ...s, updatedAt: now };
+    delete next.subgroup;
+    return change(next);
+  });
+  const base = allCategories(u.snippets ?? [], u.settings.snippetCategories);
+  const mapped = base.map((c) => {
+    if (c.name !== cat) return c;
+    const nextSubs = normalizeSubgroups(
+      (c.subgroups ?? []).filter((g) => g !== sub),
+    );
+    return {
+      name: c.name,
+      target: c.target,
+      ...(nextSubs.length ? { subgroups: nextSubs } : {}),
+    };
+  });
   saveSnippetCategories(u, mapped);
 }
 export function configure(u: User, input: Prefs) {
