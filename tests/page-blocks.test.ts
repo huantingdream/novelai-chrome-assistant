@@ -14,6 +14,7 @@ import {
   resetBlockWeight,
   stepBlockWeight,
   toggleMuteBlock,
+  updateBlockMeta,
   updateBlockText,
   type LibrarySnippet,
 } from "../src/page-blocks.ts";
@@ -96,6 +97,18 @@ test("composeBlocksText handles weights, mute toggling, reordering, text editing
 
   // Reorder blocks
   blocks = moveBlock(blocks, blocks[1].id, 0);
+  assert.equal(
+    composeBlocksText(blocks),
+    "1.2::silver hair::,\nwatercolor, soft lighting",
+  );
+
+  // Edit title/note metadata (must never leak into composed prompt text)
+  blocks = updateBlockMeta(blocks, blocks[0].id, {
+    label: "主角色头发",
+    note: "保持银发长发质感",
+  });
+  assert.equal(blocks[0].label, "主角色头发");
+  assert.equal(blocks[0].note, "保持银发长发质感");
   assert.equal(
     composeBlocksText(blocks),
     "1.2::silver hair::,\nwatercolor, soft lighting",

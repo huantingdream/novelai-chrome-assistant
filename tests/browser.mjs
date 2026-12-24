@@ -91,6 +91,18 @@ try {
       ".prompt-input-box-base-prompt .ProseMirror:visible,.prompt-input-box-prompt .ProseMirror:visible",
     )
     .first();
+  const ensureRawPrompt = async () => {
+    const rawBtn = page
+      .locator('[data-nai-blocks-slot="positive"]')
+      .getByRole("button", { name: "原版框", exact: true });
+    if (await rawBtn.isVisible().catch(() => false)) {
+      await rawBtn.click();
+    }
+  };
+  const fillRawPrompt = async (text) => {
+    await ensureRawPrompt();
+    await prompt.fill(text);
+  };
   await prompt.waitFor({ timeout: 25000 }).catch(async (e) => {
     console.log((await page.locator("body").innerText()).slice(0, 200));
     await snap(page, "publicfail");
@@ -341,7 +353,7 @@ try {
     await panel.locator("summary").first().click();
     await press("清除勾选");
     await press("画风");
-    await prompt.fill("cliffside");
+    await fillRawPrompt("cliffside");
     await press("套用所选 1 项");
     await page.bringToFront();
     await page.waitForFunction(
@@ -377,10 +389,10 @@ try {
           ),
         );
     });
-    await prompt.fill("replaced");
+    await fillRawPrompt("replaced");
     await page.getByRole("button", { name: /Generate/ }).click();
     await page.waitForFunction(() => window.actions.length === 1);
-    await prompt.fill("replaced");
+    await fillRawPrompt("replaced");
     await prompt.press("Control+Enter");
     await page.waitForFunction(() => window.actions.length === 2);
     assert.deepEqual(
@@ -1085,7 +1097,7 @@ try {
     await page.evaluate(() =>
       document.getElementById("test-char-box")?.remove(),
     );
-    await prompt.fill("keep this draft");
+    await fillRawPrompt("keep this draft");
     await panel.bringToFront();
     // Save assembly as a full preset (includes character prompt & negative)
     await press("存为整套预设");
@@ -1156,7 +1168,7 @@ try {
     );
 
     // Apply a preset over existing draft, then click "撤回" in toast to restore original draft cleanly
-    await prompt.fill("keep this draft");
+    await fillRawPrompt("keep this draft");
     await panel.bringToFront();
     const firstRow = panel.locator(".preset-row-card").first();
     await firstRow.getByRole("button", { name: /应用|重用/ }).click();
@@ -1278,7 +1290,8 @@ try {
       /1\.1::watercolor, soft lighting::/,
     );
 
-    // v1.9.0 E2E: In-page Shadow DOM prompt block bar (identify imported blocks, mute, weight, reorder, delete + undo, expand cards)
+    // v1.10.0 E2E: Unified in-page block-mode prompt editor replacing raw box visually
+    // (editable title + private note never sent to AI + inline prompt textarea + mute + weight + delete/undo + raw toggle)
     await panel.getByRole("button", { name: "移出 少女主体" }).click();
     await panel.getByRole("button", { name: "移出 角色负面" }).click();
     await panel
@@ -1292,25 +1305,42 @@ try {
     await page.bringToFront();
     const blockHost = page.locator('[data-nai-blocks-slot="positive"]');
     await blockHost.waitFor();
-    // Playwright pierces open Shadow DOM transparently
-    await blockHost.getByRole("button", { name: "词块 淡彩" }).waitFor();
-    await blockHost.getByRole("button", { name: "词块 银发" }).waitFor();
-    // Mute 银发 -> disappears from ProseMirror while chip stays muted in bar
+    // Native base prompt container is visually masked in unified block mode
+    assert.equal(
+      await page.evaluate(() =>
+        document
+          .querySelector(".prompt-input-box-base-prompt")
+          ?.getAttribute("data-nai-raw-masked"),
+      ),
+      "1",
+    );
+    // Editable title, comment note, and direct prompt content live inside each block
+    await blockHost.getByLabel("块标题 淡彩").waitFor();
+    await blockHost.getByLabel("块标题 银发").waitFor();
+    await blockHost.getByLabel("块注释 淡彩").fill("暖色水彩注释绝不发给AI");
+    // Edit block prompt text directly inside the block and blur -> syncs to underlying ProseMirror without leaking note
+    const styleTa = blockHost.getByLabel("块内容 淡彩");
+    await styleTa.fill("watercolor, golden light");
+    await styleTa.blur();
+    await page.waitForTimeout(150);
+    const liveAfterEdit = await readBlockLines(prompt);
+    assert.match(liveAfterEdit, /1\.1::watercolor, golden light::/);
+    assert.doesNotMatch(liveAfterEdit, /暖色水彩注释/);
+    // Mute 银发 -> disappears from ProseMirror while block stays visible & muted
     await blockHost.getByRole("button", { name: "静音 银发" }).click();
     await page.waitForTimeout(150);
     assert.doesNotMatch(await readBlockLines(prompt), /silver hair/);
     await blockHost.getByRole("button", { name: "启用 银发" }).click();
     await page.waitForTimeout(150);
     assert.match(await readBlockLines(prompt), /silver hair/);
-    // Click 淡彩 chip to open inline inspector, bump weight +0.1 (1.1 -> 1.2)
-    await blockHost.getByRole("button", { name: "词块 淡彩" }).click();
+    // Weight stepper +0.1 (1.1 -> 1.2)
     await blockHost.getByRole("button", { name: "增加块权重 淡彩" }).click();
     await page.waitForTimeout(150);
     assert.match(
       await readBlockLines(prompt),
-      /1\.2::watercolor, soft lighting::/,
+      /1\.2::watercolor, golden light::/,
     );
-    // Delete 淡彩 directly from bar, then click in-page Undo to restore it cleanly
+    // Delete block directly and restore via in-page Undo
     await blockHost.getByRole("button", { name: "删除 淡彩" }).click();
     await page.waitForTimeout(150);
     assert.doesNotMatch(await readBlockLines(prompt), /watercolor/);
@@ -1318,17 +1348,32 @@ try {
     await page.waitForTimeout(150);
     assert.match(
       await readBlockLines(prompt),
-      /1\.2::watercolor, soft lighting::/,
+      /1\.2::watercolor, golden light::/,
     );
-    // Toggle expanded card editor mode and back to compact bar
-    await blockHost.getByRole("button", { name: "展开编辑" }).click();
-    await blockHost.getByRole("button", { name: "＋ 新增自由块" }).waitFor();
-    await blockHost.getByRole("button", { name: "紧凑条" }).click();
-    // Restore original draft before subsequent account verify check
-    await prompt.fill("keep this draft");
+    // Toggle back to raw ProseMirror box (unmasks native container) and back to unified block mode
+    await blockHost.getByRole("button", { name: "原版框" }).click();
+    assert.equal(
+      await page.evaluate(() =>
+        document
+          .querySelector(".prompt-input-box-base-prompt")
+          ?.getAttribute("data-nai-raw-masked"),
+      ),
+      null,
+    );
+    await blockHost.getByRole("button", { name: "切换积木输入框" }).click();
+    assert.equal(
+      await page.evaluate(() =>
+        document
+          .querySelector(".prompt-input-box-base-prompt")
+          ?.getAttribute("data-nai-raw-masked"),
+      ),
+      "1",
+    );
+    // Restore original draft in raw box before subsequent account verify check
+    await fillRawPrompt("keep this draft");
     await panel.bringToFront();
     console.log(
-      "v1.9.0 in-page Shadow DOM prompt blocks (identify, mute, weight, delete/undo, card editor) OK",
+      "v1.10.0 unified block-mode prompt editor (raw masking, editable title/note, inline edit, mute, weight, delete/undo, raw toggle) OK",
     );
 
     // Verify 320px narrow viewport has zero horizontal overflow

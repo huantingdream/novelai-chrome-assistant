@@ -1,3 +1,9 @@
+# 1.10.0 验收记录
+
+- **一体式带标题/注释积木输入框**：重构 `src/page-blocks-ui.ts` 并扩展 `src/page-blocks.ts`（`PromptBlock.note`、`updateBlockMeta`）与 `src/content.ts`（`flushPendingEdits`），在导入预设或词块后以 Shadow DOM 块级输入框视觉接管原提示词区（原 ProseMirror 节点以 1px 透明遮罩维持 `shown()` 与 `execCommand` 完整可用，右上角支持「原版框 ↔ 积木框」无缝切换）。
+- **块内直接编辑与标题/注释隔离**：每块直接展示可编辑标题、大标签/小分组微标、仅本地备注的注释输入框及内嵌英文词编辑框；编辑过程不抢焦点，失焦、`Cmd/Ctrl+S`、读取或真实点击生成前自动刷新写回底层 ProseMirror，且标题与注释绝不泄漏进实际发送给 NovelAI 的提示词。
+- **自动化验证**：类型检查（`npm run check`）、75 项单元测试（含 `updateBlockMeta` 标题/注释零泄漏断言）及隔离 Chrome 端到端回归（覆盖原生输入框视觉遮罩与还原、块内改标题/写注释零泄漏、直接改英文实时同步 ProseMirror、静音/启用、原地权重步进、整块删除与页内撤销、原版框/积木框切换）全部通过。
+
 # 1.9.0 验收记录
 
 - **页内提示词积木栏与块级编辑器**：新增 `src/page-blocks.ts`（纯函数块协调、权重脱壳/包裹、静音、调序、同组替换与预设/词块来源生成引擎）和 `src/page-blocks-ui.ts`（Shadow DOM 样式隔离控制器），在基础正向、基础负面与可见人物提示词框正上方自动挂载紧贴积木条，绝不侵入 ProseMirror 内部 DOM。

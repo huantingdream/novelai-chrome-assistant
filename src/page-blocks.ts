@@ -19,6 +19,7 @@ export type SlotKey =
 export interface BlockSpec {
   kind: "snippet" | "preset" | "custom";
   label: string;
+  note?: string;
   category?: string;
   subgroup?: string;
   snippetId?: string;
@@ -30,6 +31,7 @@ export interface PromptBlock {
   id: string;
   kind: "snippet" | "preset" | "custom";
   label: string;
+  note?: string;
   category?: string;
   subgroup?: string;
   snippetId?: string;
@@ -89,6 +91,7 @@ export function makeBlock(spec: BlockSpec, id?: string): PromptBlock {
     id: id || crypto.randomUUID(),
     kind: spec.kind,
     label: spec.label.trim() || "自由词",
+    ...(spec.note?.trim() ? { note: spec.note.trim() } : {}),
     ...(spec.category?.trim() ? { category: spec.category.trim() } : {}),
     ...(spec.subgroup?.trim() ? { subgroup: spec.subgroup.trim() } : {}),
     ...(spec.snippetId ? { snippetId: spec.snippetId } : {}),
@@ -465,6 +468,27 @@ export function updateBlockText(
   return blocks.map((b) =>
     b.id === id ? { ...b, sourceText: cleanFragment(clean) } : b,
   );
+}
+
+export function updateBlockMeta(
+  blocks: PromptBlock[],
+  id: string,
+  meta: { label?: string; note?: string },
+): PromptBlock[] {
+  return blocks.map((b) => {
+    if (b.id !== id) return b;
+    const next: PromptBlock = { ...b };
+    if (meta.label !== undefined) {
+      const cleanLabel = meta.label.trim();
+      if (cleanLabel) next.label = cleanLabel.slice(0, 60);
+    }
+    if (meta.note !== undefined) {
+      const cleanNote = meta.note.trim();
+      if (cleanNote) next.note = cleanNote.slice(0, 120);
+      else delete next.note;
+    }
+    return next;
+  });
 }
 
 export function replaceBlockWithSnippet(

@@ -1,5 +1,4 @@
 import {
-  highlightInSlot,
   listVisibleSlots,
   readSlotText,
   writeSlotText,
@@ -13,13 +12,13 @@ import {
   moveBlock,
   reconcileBlocks,
   removeBlock,
-  renderBlockText,
   replaceBlockWithSnippet,
   replacementCandidates,
   resetBlockWeight,
   stepBlockWeight,
   targetForSlot,
   toggleMuteBlock,
+  updateBlockMeta,
   updateBlockText,
   type BlockSpec,
   type LibrarySnippet,
@@ -29,61 +28,94 @@ import {
 import type { SnippetTarget } from "./model.ts";
 
 const HOST_ATTR = "data-nai-blocks-slot";
+const MASK_ATTR = "data-nai-raw-masked";
+const MASK_STYLE_ID = "nai-assistant-raw-mask-style";
+
+const MASK_CSS = `
+[${MASK_ATTR}="1"] {
+  height: 1px !important;
+  min-height: 1px !important;
+  max-height: 1px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+}
+`;
 
 const SHADOW_CSS = `
 :host {
   all: initial;
   display: block;
-  margin: 0 0 6px 0;
+  margin: 0 0 8px 0;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  font-size: 12px;
-  line-height: 1.4;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: #f1f0e8;
 }
 *, *::before, *::after {
   box-sizing: border-box;
 }
-.bar {
-  background: rgba(20, 24, 48, 0.94);
-  border: 1px solid rgba(245, 243, 194, 0.16);
-  border-radius: 10px;
-  padding: 6px 8px;
-  box-shadow: 0 4px 16px rgba(6, 8, 22, 0.35);
+.shell {
+  background: #13162b;
+  border: 1px solid rgba(245, 243, 194, 0.22);
+  border-radius: 11px;
+  padding: 8px;
+  box-shadow: 0 6px 22px rgba(5, 7, 20, 0.42);
 }
-.bar.collapsed {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
-}
-.bar.collapsed:hover {
-  border-color: rgba(245, 243, 194, 0.35);
-  background: rgba(28, 34, 66, 0.98);
-}
-.head {
+.shell.raw-ribbon {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: rgba(20, 24, 48, 0.9);
+  border-color: rgba(245, 243, 194, 0.14);
+  box-shadow: none;
 }
-.head-title {
+.topbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(245, 243, 194, 0.1);
+}
+.title {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   color: #f5f3c2;
-  letter-spacing: 0.01em;
 }
-.count-badge {
+.badge {
   background: rgba(245, 243, 194, 0.14);
   color: #f5f3c2;
   padding: 0 6px;
   border-radius: 999px;
   font-size: 10.5px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+.sync-pill {
+  font-size: 10.5px;
+  color: #89d9a4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.sync-pill.dirty {
+  color: #f7c96d;
+}
+.sync-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
 }
 .spacer {
   flex: 1;
@@ -92,30 +124,30 @@ button {
   font: inherit;
   cursor: pointer;
   border: 1px solid rgba(245, 243, 194, 0.16);
-  background: rgba(34, 40, 74, 0.85);
+  background: rgba(34, 40, 74, 0.88);
   color: #e6e5dc;
   border-radius: 7px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   font-size: 11px;
   line-height: 1.5;
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 button:hover:not(:disabled) {
-  background: rgba(48, 56, 100, 0.95);
-  border-color: rgba(245, 243, 194, 0.34);
+  background: rgba(50, 58, 102, 0.96);
+  border-color: rgba(245, 243, 194, 0.36);
 }
 button:disabled {
-  opacity: 0.38;
+  opacity: 0.35;
   cursor: default;
 }
 button.ghost {
   background: transparent;
   border-color: transparent;
-  color: #a8acc8;
-  padding: 2px 5px;
+  color: #a9add0;
+  padding: 2px 6px;
 }
 button.ghost:hover:not(:disabled) {
   background: rgba(245, 243, 194, 0.1);
@@ -130,185 +162,219 @@ button.accent {
 button.accent:hover:not(:disabled) {
   background: #fffde0;
 }
-button.danger:hover:not(:disabled) {
-  background: rgba(242, 139, 146, 0.2);
-  border-color: rgba(242, 139, 146, 0.55);
+button.icon-btn {
+  padding: 1px 5px;
+  min-width: 22px;
+  justify-content: center;
+  background: transparent;
+  border-color: transparent;
+  color: #a4a8c8;
+  font-size: 11px;
+}
+button.icon-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+button.icon-btn.del:hover:not(:disabled) {
+  background: rgba(242, 139, 146, 0.22);
   color: #f28b92;
 }
-.chips {
+button.icon-btn.active {
+  color: #f5f3c2;
+  background: rgba(245, 243, 194, 0.14);
+}
+.blocks {
   display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+  flex-direction: column;
+  gap: 7px;
 }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 4px 2px 7px;
-  border-radius: 999px;
-  background: rgba(30, 36, 68, 0.92);
-  border: 1px solid rgba(245, 243, 194, 0.2);
-  user-select: none;
-  transition: border-color 0.12s ease, background 0.12s ease, opacity 0.12s ease, transform 0.1s ease;
+.block {
+  position: relative;
+  border-radius: 9px;
+  background: #1a1f3c;
+  border: 1px solid rgba(245, 243, 194, 0.14);
+  border-left: 3px solid #a8c7fa;
+  padding: 6px 8px 7px 9px;
+  transition: border-color 0.14s ease, opacity 0.14s ease, box-shadow 0.14s ease;
 }
-.chip[draggable="true"] {
-  cursor: grab;
+.block:focus-within {
+  border-color: rgba(245, 243, 194, 0.34);
+  box-shadow: 0 0 0 1px rgba(245, 243, 194, 0.12);
 }
-.chip.dragging {
-  opacity: 0.45;
-  transform: scale(0.97);
+.block.kind-preset {
+  border-left-color: #89d9a4;
 }
-.chip.drag-over {
+.block.kind-custom {
+  border-left-color: #8f93b0;
+}
+.block.slot-negative.kind-snippet {
+  border-left-color: #f28b92;
+}
+.block.slot-character.kind-snippet {
+  border-left-color: #ceb3ff;
+}
+.block.slot-characterNegative.kind-snippet {
+  border-left-color: #f7c96d;
+}
+.block.muted {
+  opacity: 0.48;
+  border-style: dashed;
+  border-left-style: solid;
+}
+.block.dragging {
+  opacity: 0.4;
+}
+.block.drag-over {
   border-color: #f5f3c2;
   box-shadow: 0 0 0 2px rgba(245, 243, 194, 0.28);
 }
-.chip.kind-snippet {
-  border-color: rgba(168, 199, 250, 0.42);
-  background: rgba(28, 42, 78, 0.92);
-}
-.chip.kind-preset {
-  border-color: rgba(137, 217, 164, 0.42);
-  background: rgba(22, 46, 44, 0.92);
-}
-.chip.kind-custom {
-  border-color: rgba(185, 190, 218, 0.26);
-  background: rgba(30, 33, 56, 0.85);
-}
-.chip.slot-negative.kind-snippet {
-  border-color: rgba(242, 139, 146, 0.45);
-  background: rgba(58, 25, 36, 0.9);
-}
-.chip.slot-character.kind-snippet {
-  border-color: rgba(206, 179, 255, 0.45);
-  background: rgba(44, 32, 74, 0.9);
-}
-.chip.slot-characterNegative.kind-snippet {
-  border-color: rgba(247, 201, 109, 0.45);
-  background: rgba(56, 42, 22, 0.9);
-}
-.chip.selected {
-  border-color: #f5f3c2 !important;
-  box-shadow: 0 0 0 1px rgba(245, 243, 194, 0.35);
-}
-.chip.muted {
-  opacity: 0.52;
-  border-style: dashed;
-}
-.chip.muted .chip-label {
-  text-decoration: line-through;
-}
-.chip-main {
-  border: 0;
-  background: transparent;
-  padding: 1px 2px;
-  color: inherit;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 220px;
-}
-.chip-main:hover:not(:disabled) {
-  background: transparent;
-  border-color: transparent;
-}
-.dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex: none;
-  background: #a8c7fa;
-}
-.kind-preset .dot { background: #89d9a4; }
-.kind-custom .dot { background: #9da3bf; }
-.slot-negative.kind-snippet .dot { background: #f28b92; }
-.slot-character.kind-snippet .dot { background: #ceb3ff; }
-.slot-characterNegative.kind-snippet .dot { background: #f7c96d; }
-.chip-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.chip-w {
-  font-size: 10px;
-  font-weight: 700;
-  color: #151830;
-  background: #f5f3c2;
-  padding: 0 4px;
-  border-radius: 999px;
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-.chip-btn {
-  border: 0;
-  background: transparent;
-  color: #a8acc8;
-  padding: 1px 4px;
-  border-radius: 999px;
-  font-size: 11px;
-  line-height: 1.2;
-}
-.chip-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
-}
-.chip-btn.del:hover:not(:disabled) {
-  background: rgba(242, 139, 146, 0.24);
-  color: #f28b92;
-}
-.inspector {
-  margin-top: 7px;
-  padding: 8px;
-  border-radius: 9px;
-  background: rgba(13, 16, 34, 0.95);
-  border: 1px solid rgba(245, 243, 194, 0.22);
-}
-.ins-row {
+.blk-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
-.ins-row:last-child {
-  margin-bottom: 0;
-}
-.ins-title {
-  font-weight: 600;
-  color: #f5f3c2;
+.drag-handle {
+  cursor: grab;
+  color: #7c81a4;
   font-size: 12px;
+  padding: 0 2px;
+  user-select: none;
+  line-height: 1;
 }
-.ins-tag {
-  font-size: 10.5px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(245, 243, 194, 0.12);
-  color: #d6d5cc;
+.drag-handle:hover {
+  color: #f5f3c2;
 }
-.ins-textarea, .ins-input {
-  width: 100%;
-  background: #0d1022;
-  color: #f1f0e8;
-  border: 1px solid rgba(245, 243, 194, 0.18);
-  border-radius: 7px;
-  padding: 5px 7px;
+.blk-title {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #f5f3c2;
   font: inherit;
-  font-size: 11.5px;
-  resize: vertical;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 1px 5px;
+  width: auto;
+  min-width: 56px;
+  max-width: 170px;
   outline: none;
 }
-.ins-textarea:focus, .ins-input:focus {
-  border-color: #f5f3c2;
+.blk-title:hover {
+  border-color: rgba(245, 243, 194, 0.18);
+  background: rgba(13, 16, 34, 0.5);
 }
-.swap-row {
+.blk-title:focus {
+  border-color: #f5f3c2;
+  background: #0d1022;
+}
+.blk-cat {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(168, 199, 250, 0.14);
+  color: #cfe0ff;
+  white-space: nowrap;
+}
+.kind-preset .blk-cat {
+  background: rgba(137, 217, 164, 0.14);
+  color: #a6e9be;
+}
+.slot-negative .blk-cat {
+  background: rgba(242, 139, 146, 0.16);
+  color: #f7b1b6;
+}
+.slot-character .blk-cat {
+  background: rgba(206, 179, 255, 0.16);
+  color: #e2d0ff;
+}
+.slot-characterNegative .blk-cat {
+  background: rgba(247, 201, 109, 0.16);
+  color: #fae0a5;
+}
+.blk-note {
+  flex: 1;
+  min-width: 90px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #a9add0;
+  font: inherit;
+  font-size: 11px;
+  padding: 1px 6px;
+  outline: none;
+}
+.blk-note::placeholder {
+  color: rgba(169, 173, 208, 0.45);
+}
+.blk-note:hover {
+  border-color: rgba(245, 243, 194, 0.14);
+  background: rgba(13, 16, 34, 0.4);
+}
+.blk-note:focus {
+  border-color: rgba(245, 243, 194, 0.45);
+  background: #0d1022;
+  color: #f1f0e8;
+}
+.blk-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.weight-box {
+  display: inline-flex;
+  align-items: center;
+  background: rgba(13, 16, 34, 0.65);
+  border: 1px solid rgba(245, 243, 194, 0.12);
+  border-radius: 6px;
+  padding: 0 1px;
+}
+.weight-val {
+  border: 0;
+  background: transparent;
+  padding: 1px 4px;
+  font-size: 10.5px;
+  color: #9da3bf;
+  font-variant-numeric: tabular-nums;
+}
+.weight-val.weighted {
+  color: #151830;
+  background: #f5f3c2;
+  border-radius: 4px;
+  font-weight: 700;
+}
+.blk-text {
+  width: 100%;
+  display: block;
+  background: #0f1226;
+  color: #f1f0e8;
+  border: 1px solid rgba(245, 243, 194, 0.11);
+  border-radius: 7px;
+  padding: 6px 8px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.48;
+  resize: vertical;
+  outline: none;
+  min-height: 36px;
+}
+.blk-text:focus {
+  border-color: rgba(245, 243, 194, 0.52);
+  background: #0b0e1f;
+}
+.block.muted .blk-text {
+  text-decoration: line-through;
+  color: #8f93b0;
+}
+.swap-drawer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  margin: 6px 0;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(245, 243, 194, 0.12);
 }
 .swap-label {
   font-size: 10.5px;
@@ -319,65 +385,52 @@ button.danger:hover:not(:disabled) {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
-  background: rgba(42, 50, 92, 0.8);
-  border: 1px solid rgba(168, 199, 250, 0.26);
+  background: rgba(40, 48, 88, 0.85);
+  border: 1px solid rgba(168, 199, 250, 0.25);
   color: #dce6ff;
 }
 .swap-pill:hover:not(:disabled) {
-  background: rgba(64, 76, 134, 0.95);
   border-color: #f5f3c2;
   color: #f5f3c2;
+}
+.blk-subfoot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
 }
 .save-inline {
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 5px;
+  padding-top: 5px;
   border-top: 1px solid rgba(245, 243, 194, 0.12);
 }
-.save-inline input {
+.save-input {
   flex: 1;
-  min-width: 100px;
+  min-width: 96px;
+  background: #0d1022;
+  color: #f1f0e8;
+  border: 1px solid rgba(245, 243, 194, 0.2);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 11px;
+  outline: none;
 }
-.cards {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.card {
-  padding: 7px 8px;
-  border-radius: 9px;
-  background: rgba(13, 16, 34, 0.88);
-  border: 1px solid rgba(245, 243, 194, 0.16);
-}
-.card.muted {
-  opacity: 0.56;
-  border-style: dashed;
-}
-.card.drag-over {
+.save-input:focus {
   border-color: #f5f3c2;
-  box-shadow: 0 0 0 2px rgba(245, 243, 194, 0.24);
 }
-.card-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 5px;
-}
-.card-drag {
-  cursor: grab;
-  color: #8f93b0;
-  padding: 0 3px;
-  font-size: 12px;
-  user-select: none;
-}
-.card-foot {
+.foot {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 8px;
+}
+.foot-hint {
+  font-size: 10.5px;
+  color: #8489aa;
 }
 `;
 
@@ -395,13 +448,31 @@ export interface PageBlocksCallbacks {
 interface SlotState {
   blocks: PromptBlock[];
   undoBlocks?: PromptBlock[];
-  selectedId: string | null;
-  expanded: boolean;
-  collapsed: boolean;
+  blockMode: boolean; // true = replaces raw box visually with unified block editor; false = raw ProseMirror shown
+  swapOpenId: string | null;
   savingSnippetFor: string | null;
   imported: boolean;
+  dirty: boolean;
   host?: HTMLDivElement;
   shadow?: ShadowRoot;
+  maskedAnchor?: HTMLElement;
+}
+
+function ensureMaskStyle() {
+  if (document.getElementById(MASK_STYLE_ID)) return;
+  const style = document.createElement("style");
+  style.id = MASK_STYLE_ID;
+  style.textContent = MASK_CSS;
+  (document.head || document.documentElement).append(style);
+}
+
+function estimateRows(text: string): number {
+  const lines = text.split("\n");
+  let total = 0;
+  for (const l of lines) {
+    total += Math.max(1, Math.ceil(l.length / 54));
+  }
+  return Math.max(1, Math.min(6, total));
 }
 
 export class PageBlocksController {
@@ -421,12 +492,54 @@ export class PageBlocksController {
     this.syncAllFromDom();
   }
 
+  private unmaskSlot(state: SlotState) {
+    if (state.maskedAnchor) {
+      state.maskedAnchor.removeAttribute(MASK_ATTR);
+      state.maskedAnchor = undefined;
+    }
+  }
+
+  private maskSlot(slot: VisibleSlot, state: SlotState) {
+    ensureMaskStyle();
+    if (state.maskedAnchor && state.maskedAnchor !== slot.anchor) {
+      state.maskedAnchor.removeAttribute(MASK_ATTR);
+    }
+    slot.anchor.setAttribute(MASK_ATTR, "1");
+    state.maskedAnchor = slot.anchor;
+  }
+
   reset() {
     for (const s of this.slots.values()) {
+      this.unmaskSlot(s);
       s.host?.remove();
     }
     this.slots.clear();
     this.library = [];
+  }
+
+  /**
+   * Immediately flushes any in-progress textarea edits inside the block editor
+   * back to the underlying ProseMirror editor (e.g. right before Generate or read).
+   */
+  flushPendingEdits() {
+    const visible = listVisibleSlots();
+    for (const v of visible) {
+      const state = this.slots.get(v.key);
+      if (!state || !state.dirty) continue;
+      state.dirty = false;
+      const text = composeBlocksText(state.blocks);
+      this.suppressUntil = Date.now() + 450;
+      writeSlotText(v, text);
+      this.updateSyncBadge(state);
+    }
+  }
+
+  private isEditingInsideSlot(state: SlotState): boolean {
+    if (!state.host || !state.shadow) return false;
+    return (
+      document.activeElement === state.host &&
+      Boolean(state.shadow.activeElement)
+    );
   }
 
   private getOrCreateSlot(key: SlotKey): SlotState {
@@ -434,11 +547,11 @@ export class PageBlocksController {
     if (!s) {
       s = {
         blocks: [],
-        selectedId: null,
-        expanded: false,
-        collapsed: false,
+        blockMode: true,
+        swapOpenId: null,
         savingSnippetFor: null,
         imported: false,
+        dirty: false,
       };
       this.slots.set(key, s);
     }
@@ -461,15 +574,14 @@ export class PageBlocksController {
       this.library,
       target,
     );
-    // Reconcile against live editor text immediately so partial preset applies
-    // preserve any untouched draft lines alongside the newly named blocks.
     const liveSlot = listVisibleSlots().find((v) => v.key === key);
     state.blocks = liveSlot
       ? reconcileBlocks(readSlotText(liveSlot), merged, this.library, target)
       : merged;
     state.imported = true;
-    state.collapsed = false;
-    state.selectedId = null;
+    state.blockMode = true;
+    state.dirty = false;
+    state.swapOpenId = null;
     this.suppressUntil = Date.now() + 450;
     this.renderAll();
   }
@@ -479,12 +591,15 @@ export class PageBlocksController {
     const visible = listVisibleSlots();
     const visibleKeys = new Set(visible.map((v) => v.key));
     for (const [k, st] of this.slots.entries()) {
-      if (!visibleKeys.has(k) && st.host?.isConnected) {
-        st.host.remove();
+      if (!visibleKeys.has(k)) {
+        this.unmaskSlot(st);
+        if (st.host?.isConnected) st.host.remove();
       }
     }
     for (const v of visible) {
       const state = this.getOrCreateSlot(v.key);
+      // Never re-render and disrupt cursor while the user is actively typing inside our block editor
+      if (this.isEditingInsideSlot(state) || state.dirty) continue;
       const liveText = readSlotText(v);
       const next = reconcileBlocks(
         liveText,
@@ -494,9 +609,6 @@ export class PageBlocksController {
       );
       if (JSON.stringify(next) !== JSON.stringify(state.blocks)) {
         state.blocks = next;
-        if (state.selectedId && !next.some((b) => b.id === state.selectedId)) {
-          state.selectedId = null;
-        }
       }
       this.renderSlot(v, state);
     }
@@ -512,7 +624,7 @@ export class PageBlocksController {
 
   private shouldShow(state: SlotState): boolean {
     if (!state.blocks.length) return false;
-    if (state.imported || state.expanded) return true;
+    if (state.imported) return true;
     if (state.blocks.some((b) => b.kind !== "custom" || b.muted)) return true;
     return state.blocks.length >= 2;
   }
@@ -542,122 +654,35 @@ export class PageBlocksController {
     return state.shadow!;
   }
 
+  private updateSyncBadge(state: SlotState) {
+    const pill = state.shadow?.querySelector(".sync-pill");
+    if (!pill) return;
+    pill.className = "sync-pill" + (state.dirty ? " dirty" : "");
+    pill.innerHTML = `<span class="sync-dot"></span>${state.dirty ? "编辑中…" : "已同步"}`;
+  }
+
   private async commitBlocks(
     slot: VisibleSlot,
     state: SlotState,
     nextBlocks: PromptBlock[],
     recordUndo = true,
+    rerender = true,
   ) {
     if (recordUndo) {
       state.undoBlocks = state.blocks.map((b) => ({ ...b }));
     }
     await this.callbacks.onBeforeWrite().catch(() => {});
     state.blocks = nextBlocks;
+    state.dirty = false;
     state.imported = nextBlocks.length > 0;
     const text = composeBlocksText(nextBlocks);
     this.suppressUntil = Date.now() + 450;
     writeSlotText(slot, text);
-    this.renderSlot(slot, state);
-  }
-
-  private renderSlot(slot: VisibleSlot, state: SlotState) {
-    if (!this.shouldShow(state)) {
-      state.host?.remove();
-      return;
-    }
-    const shadow = this.ensureHost(slot, state);
-    if (!shadow) return;
-    const root = shadow.querySelector(".root") as HTMLDivElement;
-    root.innerHTML = "";
-
-    const activeCount = state.blocks.filter((b) => !b.muted).length;
-    const target = targetForSlot(slot.key);
-
-    if (state.collapsed) {
-      const pill = document.createElement("div");
-      pill.className = "bar collapsed";
-      pill.setAttribute("role", "button");
-      pill.setAttribute("aria-label", `展开${slot.title}`);
-      pill.innerHTML = `<span class="head-title">✦ ${slot.title}</span><span class="count-badge">${activeCount}/${state.blocks.length}</span>`;
-      pill.addEventListener("click", () => {
-        state.collapsed = false;
-        this.renderSlot(slot, state);
-      });
-      root.append(pill);
-      return;
-    }
-
-    const bar = document.createElement("div");
-    bar.className = "bar";
-    bar.setAttribute("aria-label", slot.title);
-
-    // Header row
-    const head = document.createElement("div");
-    head.className = "head";
-
-    const title = document.createElement("span");
-    title.className = "head-title";
-    title.textContent = `✦ ${slot.title}`;
-    const badge = document.createElement("span");
-    badge.className = "count-badge";
-    badge.textContent =
-      activeCount === state.blocks.length
-        ? `${state.blocks.length} 块`
-        : `${activeCount}/${state.blocks.length} 启用`;
-    title.append(badge);
-    head.append(title);
-
-    const spacer = document.createElement("span");
-    spacer.className = "spacer";
-    head.append(spacer);
-
-    if (state.undoBlocks) {
-      const undoBtn = document.createElement("button");
-      undoBtn.type = "button";
-      undoBtn.className = "ghost";
-      undoBtn.textContent = "↩ 撤销";
-      undoBtn.title = "恢复上一步积木块变更";
-      undoBtn.addEventListener("click", () => {
-        const prev = state.undoBlocks;
-        state.undoBlocks = undefined;
-        if (prev) void this.commitBlocks(slot, state, prev, false);
-      });
-      head.append(undoBtn);
-    }
-
-    const modeBtn = document.createElement("button");
-    modeBtn.type = "button";
-    modeBtn.className = "ghost";
-    modeBtn.textContent = state.expanded ? "紧凑条" : "展开编辑";
-    modeBtn.title = state.expanded
-      ? "切换回单行紧凑积木条"
-      : "展开为块级卡片编辑器";
-    modeBtn.addEventListener("click", () => {
-      state.expanded = !state.expanded;
-      state.selectedId = null;
+    if (rerender) {
       this.renderSlot(slot, state);
-    });
-    head.append(modeBtn);
-
-    const collapseBtn = document.createElement("button");
-    collapseBtn.type = "button";
-    collapseBtn.className = "ghost";
-    collapseBtn.textContent = "收起";
-    collapseBtn.addEventListener("click", () => {
-      state.collapsed = true;
-      state.selectedId = null;
-      this.renderSlot(slot, state);
-    });
-    head.append(collapseBtn);
-    bar.append(head);
-
-    if (state.expanded) {
-      this.renderCardEditor(bar, slot, state, target);
     } else {
-      this.renderCompactChips(bar, slot, state, target);
+      this.updateSyncBadge(state);
     }
-
-    root.append(bar);
   }
 
   private attachDragEvents(
@@ -669,6 +694,12 @@ export class PageBlocksController {
   ) {
     el.draggable = true;
     el.addEventListener("dragstart", (e) => {
+      // Do not hijack text selection dragging inside inputs/textareas
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) {
+        e.preventDefault();
+        return;
+      }
       this.dragBlockId = block.id;
       this.dragSlotKey = slot.key;
       el.classList.add("dragging");
@@ -702,434 +733,285 @@ export class PageBlocksController {
     });
   }
 
-  private renderCompactChips(
-    bar: HTMLElement,
-    slot: VisibleSlot,
-    state: SlotState,
-    target: SnippetTarget,
-  ) {
-    const chips = document.createElement("div");
-    chips.className = "chips";
+  private renderSlot(slot: VisibleSlot, state: SlotState) {
+    if (!this.shouldShow(state)) {
+      this.unmaskSlot(state);
+      state.host?.remove();
+      return;
+    }
+    const shadow = this.ensureHost(slot, state);
+    if (!shadow) return;
+    const root = shadow.querySelector(".root") as HTMLDivElement;
+    root.innerHTML = "";
 
-    state.blocks.forEach((block, idx) => {
-      const chip = document.createElement("div");
-      chip.className =
-        `chip kind-${block.kind} slot-${target}` +
-        (block.muted ? " muted" : "") +
-        (state.selectedId === block.id ? " selected" : "");
-      chip.title = [
-        block.category
-          ? block.subgroup
-            ? `${block.category} / ${block.subgroup}`
-            : block.category
-          : block.kind === "custom"
-            ? "手写自由词"
-            : "预设片段",
-        renderBlockText(block) || `（已静音）${block.sourceText}`,
-      ].join("\n");
-      this.attachDragEvents(chip, slot, state, block, idx);
+    const activeCount = state.blocks.filter((b) => !b.muted).length;
+    const target = targetForSlot(slot.key);
 
-      const main = document.createElement("button");
-      main.type = "button";
-      main.className = "chip-main";
-      main.setAttribute("aria-label", `词块 ${block.label}`);
-      main.addEventListener("click", () => {
-        state.selectedId = state.selectedId === block.id ? null : block.id;
-        state.savingSnippetFor = null;
+    // Raw mode: show native ProseMirror box untouched + compact top toggle ribbon
+    if (!state.blockMode) {
+      this.unmaskSlot(state);
+      const ribbon = document.createElement("div");
+      ribbon.className = "shell raw-ribbon";
+      ribbon.setAttribute("aria-label", slot.title);
+
+      const title = document.createElement("span");
+      title.className = "title";
+      title.textContent = `✦ ${slot.title}`;
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = `${activeCount}/${state.blocks.length} 块`;
+      title.append(badge);
+      ribbon.append(title);
+
+      const sp = document.createElement("span");
+      sp.className = "spacer";
+      ribbon.append(sp);
+
+      const toBlocksBtn = document.createElement("button");
+      toBlocksBtn.type = "button";
+      toBlocksBtn.className = "accent";
+      toBlocksBtn.textContent = "切换积木输入框";
+      toBlocksBtn.addEventListener("click", () => {
+        state.blocks = reconcileBlocks(
+          readSlotText(slot),
+          state.blocks,
+          this.library,
+          target,
+        );
+        state.blockMode = true;
         this.renderSlot(slot, state);
       });
+      ribbon.append(toBlocksBtn);
 
-      const dot = document.createElement("span");
-      dot.className = "dot";
-      main.append(dot);
+      root.append(ribbon);
+      return;
+    }
 
-      const lbl = document.createElement("span");
-      lbl.className = "chip-label";
-      lbl.textContent =
-        block.kind === "custom"
-          ? block.sourceText.length > 16
-            ? block.sourceText.slice(0, 16) + "…"
-            : block.sourceText
-          : block.label;
-      main.append(lbl);
+    // Unified Block Editor mode: visually replaces raw ProseMirror box with titled/annotated blocks
+    this.maskSlot(slot, state);
 
-      const wLabel = formatBlockWeightLabel(block.weight);
-      if (wLabel) {
-        const wb = document.createElement("span");
-        wb.className = "chip-w";
-        wb.textContent = wLabel;
-        main.append(wb);
+    const shell = document.createElement("div");
+    shell.className = "shell";
+    shell.setAttribute("aria-label", slot.title);
+
+    // Topbar
+    const topbar = document.createElement("div");
+    topbar.className = "topbar";
+
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = `✦ ${slot.title}`;
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent =
+      activeCount === state.blocks.length
+        ? `${state.blocks.length} 块`
+        : `${activeCount}/${state.blocks.length} 启用`;
+    title.append(badge);
+    topbar.append(title);
+
+    const syncPill = document.createElement("span");
+    syncPill.className = "sync-pill" + (state.dirty ? " dirty" : "");
+    syncPill.innerHTML = `<span class="sync-dot"></span>${state.dirty ? "编辑中…" : "已同步"}`;
+    topbar.append(syncPill);
+
+    const sp = document.createElement("span");
+    sp.className = "spacer";
+    topbar.append(sp);
+
+    if (state.undoBlocks) {
+      const undoBtn = document.createElement("button");
+      undoBtn.type = "button";
+      undoBtn.className = "ghost";
+      undoBtn.textContent = "↩ 撤销";
+      undoBtn.title = "恢复上一步积木变更";
+      undoBtn.addEventListener("click", () => {
+        const prev = state.undoBlocks;
+        state.undoBlocks = undefined;
+        if (prev) void this.commitBlocks(slot, state, prev, false);
+      });
+      topbar.append(undoBtn);
+    }
+
+    const rawBtn = document.createElement("button");
+    rawBtn.type = "button";
+    rawBtn.className = "ghost";
+    rawBtn.textContent = "原版框";
+    rawBtn.title = "切回 NovelAI 原生纯文本输入框";
+    rawBtn.addEventListener("click", () => {
+      this.flushPendingEdits();
+      state.blockMode = false;
+      this.renderSlot(slot, state);
+    });
+    topbar.append(rawBtn);
+    shell.append(topbar);
+
+    // Unified block cards list
+    const list = document.createElement("div");
+    list.className = "blocks";
+
+    state.blocks.forEach((block, idx) => {
+      const card = document.createElement("div");
+      card.className =
+        `block kind-${block.kind} slot-${target}` +
+        (block.muted ? " muted" : "");
+      card.setAttribute("data-block-id", block.id);
+      this.attachDragEvents(card, slot, state, block, idx);
+
+      // Block header: drag handle + editable title + category badge + editable note + compact controls
+      const head = document.createElement("div");
+      head.className = "blk-head";
+
+      const handle = document.createElement("span");
+      handle.className = "drag-handle";
+      handle.textContent = "⋮⋮";
+      handle.title = "拖拽上下调序";
+      head.append(handle);
+
+      const titleInput = document.createElement("input");
+      titleInput.type = "text";
+      titleInput.className = "blk-title";
+      titleInput.value = block.label;
+      titleInput.placeholder = "块标题";
+      titleInput.setAttribute("aria-label", "块标题 " + block.label);
+      titleInput.title = "点击修改标题（仅显示用，不发给 AI）";
+      titleInput.size = Math.max(4, Math.min(20, block.label.length + 2));
+      titleInput.addEventListener("input", () => {
+        titleInput.size = Math.max(
+          4,
+          Math.min(20, titleInput.value.length + 2),
+        );
+        state.blocks = updateBlockMeta(state.blocks, block.id, {
+          label: titleInput.value,
+        });
+      });
+      titleInput.addEventListener("blur", () => {
+        if (!titleInput.value.trim()) {
+          titleInput.value = block.label;
+        }
+      });
+      head.append(titleInput);
+
+      if (block.category) {
+        const cat = document.createElement("span");
+        cat.className = "blk-cat";
+        cat.textContent = block.subgroup
+          ? `${block.category} / ${block.subgroup}`
+          : block.category;
+        head.append(cat);
       }
-      chip.append(main);
 
+      const noteInput = document.createElement("input");
+      noteInput.type = "text";
+      noteInput.className = "blk-note";
+      noteInput.value = block.note ?? "";
+      noteInput.placeholder = "添加注释（不发给 AI）…";
+      noteInput.setAttribute("aria-label", "块注释 " + block.label);
+      noteInput.title = "仅本地备注说明，绝不会写入发给 NovelAI 的提示词";
+      noteInput.addEventListener("input", () => {
+        state.blocks = updateBlockMeta(state.blocks, block.id, {
+          note: noteInput.value,
+        });
+      });
+      head.append(noteInput);
+
+      const tools = document.createElement("div");
+      tools.className = "blk-tools";
+
+      // Weight stepper
+      const wBox = document.createElement("span");
+      wBox.className = "weight-box";
+      const wMinus = document.createElement("button");
+      wMinus.type = "button";
+      wMinus.className = "icon-btn";
+      wMinus.textContent = "−";
+      wMinus.setAttribute("aria-label", "降低块权重 " + block.label);
+      wMinus.addEventListener("click", () => {
+        this.flushPendingEdits();
+        void this.commitBlocks(
+          slot,
+          state,
+          stepBlockWeight(state.blocks, block.id, -0.1),
+        );
+      });
+      const wLabel = formatBlockWeightLabel(block.weight);
+      const wVal = document.createElement("button");
+      wVal.type = "button";
+      wVal.className = "weight-val" + (wLabel ? " weighted" : "");
+      wVal.textContent = wLabel || "1.0x";
+      wVal.title = "点击重置权重为 1.0";
+      wVal.addEventListener("click", () => {
+        this.flushPendingEdits();
+        void this.commitBlocks(
+          slot,
+          state,
+          resetBlockWeight(state.blocks, block.id),
+        );
+      });
+      const wPlus = document.createElement("button");
+      wPlus.type = "button";
+      wPlus.className = "icon-btn";
+      wPlus.textContent = "+";
+      wPlus.setAttribute("aria-label", "增加块权重 " + block.label);
+      wPlus.addEventListener("click", () => {
+        this.flushPendingEdits();
+        void this.commitBlocks(
+          slot,
+          state,
+          stepBlockWeight(state.blocks, block.id, 0.1),
+        );
+      });
+      wBox.append(wMinus, wVal, wPlus);
+      tools.append(wBox);
+
+      // Same-category quick swap button
+      const candidates = replacementCandidates(block, this.library, target);
+      if (candidates.length > 0) {
+        const swapBtn = document.createElement("button");
+        swapBtn.type = "button";
+        swapBtn.className =
+          "icon-btn" + (state.swapOpenId === block.id ? " active" : "");
+        swapBtn.textContent = "⇄";
+        swapBtn.setAttribute("aria-label", "替换词块 " + block.label);
+        swapBtn.title = "同组一键替换为其他词块";
+        swapBtn.addEventListener("click", () => {
+          state.swapOpenId = state.swapOpenId === block.id ? null : block.id;
+          this.renderSlot(slot, state);
+        });
+        tools.append(swapBtn);
+      }
+
+      // Mute toggle
       const muteBtn = document.createElement("button");
       muteBtn.type = "button";
-      muteBtn.className = "chip-btn";
+      muteBtn.className = "icon-btn";
       muteBtn.textContent = block.muted ? "○" : "●";
       muteBtn.setAttribute(
         "aria-label",
         (block.muted ? "启用 " : "静音 ") + block.label,
       );
-      muteBtn.title = block.muted ? "重新启用此块" : "临时静音（暂不写入）";
-      muteBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
+      muteBtn.title = block.muted
+        ? "重新启用此块"
+        : "临时静音（暂不发给 AI，保留块内容）";
+      muteBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
         void this.commitBlocks(
           slot,
           state,
           toggleMuteBlock(state.blocks, block.id),
         );
       });
-      chip.append(muteBtn);
+      tools.append(muteBtn);
 
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "chip-btn del";
-      delBtn.textContent = "×";
-      delBtn.setAttribute("aria-label", "删除 " + block.label);
-      delBtn.title = "从提示词中整块删除";
-      delBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (state.selectedId === block.id) state.selectedId = null;
-        void this.commitBlocks(
-          slot,
-          state,
-          removeBlock(state.blocks, block.id),
-        );
-      });
-      chip.append(delBtn);
-
-      chips.append(chip);
-    });
-
-    bar.append(chips);
-
-    // Inline Inspector for selected chip
-    if (state.selectedId) {
-      const selectedIdx = state.blocks.findIndex(
-        (b) => b.id === state.selectedId,
-      );
-      const selected = state.blocks[selectedIdx];
-      if (selected) {
-        bar.append(
-          this.buildInspector(slot, state, selected, selectedIdx, target),
-        );
-      }
-    }
-  }
-
-  private buildInspector(
-    slot: VisibleSlot,
-    state: SlotState,
-    block: PromptBlock,
-    idx: number,
-    target: SnippetTarget,
-  ): HTMLElement {
-    const box = document.createElement("div");
-    box.className = "inspector";
-
-    const row1 = document.createElement("div");
-    row1.className = "ins-row";
-
-    const title = document.createElement("span");
-    title.className = "ins-title";
-    title.textContent = block.label;
-    row1.append(title);
-
-    if (block.category) {
-      const tag = document.createElement("span");
-      tag.className = "ins-tag";
-      tag.textContent = block.subgroup
-        ? `${block.category} / ${block.subgroup}`
-        : block.category;
-      row1.append(tag);
-    }
-
-    const sp = document.createElement("span");
-    sp.className = "spacer";
-    row1.append(sp);
-
-    // Move left / right
-    const leftBtn = document.createElement("button");
-    leftBtn.type = "button";
-    leftBtn.textContent = "◀";
-    leftBtn.disabled = idx === 0;
-    leftBtn.setAttribute("aria-label", "前移 " + block.label);
-    leftBtn.addEventListener("click", () => {
-      void this.commitBlocks(
-        slot,
-        state,
-        moveBlock(state.blocks, block.id, idx - 1),
-      );
-    });
-    const rightBtn = document.createElement("button");
-    rightBtn.type = "button";
-    rightBtn.textContent = "▶";
-    rightBtn.disabled = idx === state.blocks.length - 1;
-    rightBtn.setAttribute("aria-label", "后移 " + block.label);
-    rightBtn.addEventListener("click", () => {
-      void this.commitBlocks(
-        slot,
-        state,
-        moveBlock(state.blocks, block.id, idx + 1),
-      );
-    });
-    row1.append(leftBtn, rightBtn);
-
-    // Weight stepper
-    const minusBtn = document.createElement("button");
-    minusBtn.type = "button";
-    minusBtn.textContent = "−";
-    minusBtn.setAttribute("aria-label", "降低块权重 " + block.label);
-    minusBtn.addEventListener("click", () => {
-      void this.commitBlocks(
-        slot,
-        state,
-        stepBlockWeight(state.blocks, block.id, -0.1),
-      );
-    });
-    const wBtn = document.createElement("button");
-    wBtn.type = "button";
-    wBtn.textContent = formatBlockWeightLabel(block.weight) || "1.0x";
-    wBtn.title = "点击重置权重为 1.0";
-    wBtn.addEventListener("click", () => {
-      void this.commitBlocks(
-        slot,
-        state,
-        resetBlockWeight(state.blocks, block.id),
-      );
-    });
-    const plusBtn = document.createElement("button");
-    plusBtn.type = "button";
-    plusBtn.textContent = "+";
-    plusBtn.setAttribute("aria-label", "增加块权重 " + block.label);
-    plusBtn.addEventListener("click", () => {
-      void this.commitBlocks(
-        slot,
-        state,
-        stepBlockWeight(state.blocks, block.id, 0.1),
-      );
-    });
-    row1.append(minusBtn, wBtn, plusBtn);
-
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "ghost";
-    closeBtn.textContent = "×";
-    closeBtn.addEventListener("click", () => {
-      state.selectedId = null;
-      this.renderSlot(slot, state);
-    });
-    row1.append(closeBtn);
-    box.append(row1);
-
-    // Same-category / subgroup quick replacement pills
-    const candidates = replacementCandidates(block, this.library, target);
-    if (candidates.length > 0) {
-      const swap = document.createElement("div");
-      swap.className = "swap-row";
-      const lbl = document.createElement("span");
-      lbl.className = "swap-label";
-      lbl.textContent = block.category ? `同组替换：` : "替换为词块：";
-      swap.append(lbl);
-      for (const cand of candidates.slice(0, 10)) {
-        const pill = document.createElement("button");
-        pill.type = "button";
-        pill.className = "swap-pill";
-        pill.textContent = cand.name;
-        pill.title = cand.content;
-        pill.setAttribute("aria-label", "替换为 " + cand.name);
-        pill.addEventListener("click", () => {
-          void this.commitBlocks(
-            slot,
-            state,
-            replaceBlockWithSnippet(state.blocks, block.id, cand),
-          );
-        });
-        swap.append(pill);
-      }
-      box.append(swap);
-    }
-
-    // Inline textarea editor
-    const ta = document.createElement("textarea");
-    ta.className = "ins-textarea";
-    ta.rows = 2;
-    ta.value = block.sourceText;
-    ta.setAttribute("aria-label", "编辑块内容 " + block.label);
-    box.append(ta);
-
-    const actions = document.createElement("div");
-    actions.className = "ins-row";
-    actions.style.marginTop = "6px";
-
-    const applyBtn = document.createElement("button");
-    applyBtn.type = "button";
-    applyBtn.className = "accent";
-    applyBtn.textContent = "应用修改";
-    applyBtn.addEventListener("click", () => {
-      const nextText = ta.value.trim();
-      if (!nextText) {
-        void this.commitBlocks(
-          slot,
-          state,
-          removeBlock(state.blocks, block.id),
-        );
-        return;
-      }
-      void this.commitBlocks(
-        slot,
-        state,
-        updateBlockText(state.blocks, block.id, nextText),
-      );
-    });
-    actions.append(applyBtn);
-
-    const locateBtn = document.createElement("button");
-    locateBtn.type = "button";
-    locateBtn.textContent = "框内定位";
-    locateBtn.disabled = block.muted;
-    locateBtn.addEventListener("click", () => {
-      const rendered = renderBlockText(block);
-      if (!highlightInSlot(slot, rendered)) {
-        highlightInSlot(slot, block.sourceText);
-      }
-    });
-    actions.append(locateBtn);
-
-    if (block.kind === "custom") {
-      const saveBtn = document.createElement("button");
-      saveBtn.type = "button";
-      saveBtn.textContent = "＋ 存为词块";
-      saveBtn.addEventListener("click", () => {
-        state.savingSnippetFor =
-          state.savingSnippetFor === block.id ? null : block.id;
-        this.renderSlot(slot, state);
-      });
-      actions.append(saveBtn);
-    }
-
-    const sp2 = document.createElement("span");
-    sp2.className = "spacer";
-    actions.append(sp2);
-
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "danger";
-    delBtn.textContent = "删除整块";
-    delBtn.addEventListener("click", () => {
-      state.selectedId = null;
-      void this.commitBlocks(slot, state, removeBlock(state.blocks, block.id));
-    });
-    actions.append(delBtn);
-    box.append(actions);
-
-    if (state.savingSnippetFor === block.id) {
-      const form = document.createElement("div");
-      form.className = "save-inline";
-      const nameInput = document.createElement("input");
-      nameInput.className = "ins-input";
-      nameInput.placeholder = "词块名称（如 银发）";
-      nameInput.value =
-        block.sourceText.split(",")[0]?.trim().slice(0, 24) || "";
-      const catInput = document.createElement("input");
-      catInput.className = "ins-input";
-      catInput.placeholder = "所属大标签（如 画风/主体）";
-      catInput.value =
-        target === "negative"
-          ? "负面词"
-          : target === "character"
-            ? "人物词"
-            : target === "characterNegative"
-              ? "人物负面"
-              : "主体";
-      const confirmBtn = document.createElement("button");
-      confirmBtn.type = "button";
-      confirmBtn.className = "accent";
-      confirmBtn.textContent = "保存";
-      confirmBtn.addEventListener("click", () => {
-        const name = nameInput.value.trim();
-        const category = catInput.value.trim();
-        const content = ta.value.trim() || block.sourceText;
-        if (!name || !category || !content) {
-          this.callbacks.onNotice("请填写词块名称和标签");
-          return;
-        }
-        void this.callbacks
-          .onSaveAsSnippet({ name, category, target, content })
-          .then(() => {
-            state.savingSnippetFor = null;
-            state.blocks = state.blocks.map((b) =>
-              b.id === block.id
-                ? {
-                    ...b,
-                    kind: "snippet",
-                    label: name,
-                    category,
-                    sourceText: content,
-                  }
-                : b,
-            );
-            this.renderSlot(slot, state);
-          })
-          .catch((e) =>
-            this.callbacks.onNotice(
-              e instanceof Error ? e.message : "保存词块失败",
-            ),
-          );
-      });
-      form.append(nameInput, catInput, confirmBtn);
-      box.append(form);
-    }
-
-    return box;
-  }
-
-  private renderCardEditor(
-    bar: HTMLElement,
-    slot: VisibleSlot,
-    state: SlotState,
-    target: SnippetTarget,
-  ) {
-    const cards = document.createElement("div");
-    cards.className = "cards";
-
-    state.blocks.forEach((block, idx) => {
-      const card = document.createElement("div");
-      card.className = "card" + (block.muted ? " muted" : "");
-      this.attachDragEvents(card, slot, state, block, idx);
-
-      const head = document.createElement("div");
-      head.className = "card-head";
-
-      const handle = document.createElement("span");
-      handle.className = "card-drag";
-      handle.textContent = "⋮⋮";
-      handle.title = "拖拽排序";
-      head.append(handle);
-
-      const title = document.createElement("span");
-      title.className = "ins-title";
-      title.textContent = block.label;
-      head.append(title);
-
-      if (block.category) {
-        const tag = document.createElement("span");
-        tag.className = "ins-tag";
-        tag.textContent = block.subgroup
-          ? `${block.category} / ${block.subgroup}`
-          : block.category;
-        head.append(tag);
-      }
-
-      const sp = document.createElement("span");
-      sp.className = "spacer";
-      head.append(sp);
-
+      // Move up / down
       const upBtn = document.createElement("button");
       upBtn.type = "button";
+      upBtn.className = "icon-btn";
       upBtn.textContent = "↑";
       upBtn.disabled = idx === 0;
+      upBtn.setAttribute("aria-label", "上移 " + block.label);
       upBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
         void this.commitBlocks(
           slot,
           state,
@@ -1138,111 +1020,208 @@ export class PageBlocksController {
       });
       const downBtn = document.createElement("button");
       downBtn.type = "button";
+      downBtn.className = "icon-btn";
       downBtn.textContent = "↓";
       downBtn.disabled = idx === state.blocks.length - 1;
+      downBtn.setAttribute("aria-label", "下移 " + block.label);
       downBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
         void this.commitBlocks(
           slot,
           state,
           moveBlock(state.blocks, block.id, idx + 1),
         );
       });
-      const minusBtn = document.createElement("button");
-      minusBtn.type = "button";
-      minusBtn.textContent = "−";
-      minusBtn.addEventListener("click", () => {
-        void this.commitBlocks(
-          slot,
-          state,
-          stepBlockWeight(state.blocks, block.id, -0.1),
-        );
-      });
-      const wBtn = document.createElement("button");
-      wBtn.type = "button";
-      wBtn.textContent = formatBlockWeightLabel(block.weight) || "1.0x";
-      wBtn.addEventListener("click", () => {
-        void this.commitBlocks(
-          slot,
-          state,
-          resetBlockWeight(state.blocks, block.id),
-        );
-      });
-      const plusBtn = document.createElement("button");
-      plusBtn.type = "button";
-      plusBtn.textContent = "+";
-      plusBtn.addEventListener("click", () => {
-        void this.commitBlocks(
-          slot,
-          state,
-          stepBlockWeight(state.blocks, block.id, 0.1),
-        );
-      });
-      const muteBtn = document.createElement("button");
-      muteBtn.type = "button";
-      muteBtn.textContent = block.muted ? "启用" : "静音";
-      muteBtn.addEventListener("click", () => {
-        void this.commitBlocks(
-          slot,
-          state,
-          toggleMuteBlock(state.blocks, block.id),
-        );
-      });
+      tools.append(upBtn, downBtn);
+
+      // Delete block
       const delBtn = document.createElement("button");
       delBtn.type = "button";
-      delBtn.className = "danger";
+      delBtn.className = "icon-btn del";
       delBtn.textContent = "×";
+      delBtn.setAttribute("aria-label", "删除 " + block.label);
+      delBtn.title = "整块删除（可点顶部撤销恢复）";
       delBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
         void this.commitBlocks(
           slot,
           state,
           removeBlock(state.blocks, block.id),
         );
       });
+      tools.append(delBtn);
 
-      head.append(upBtn, downBtn, minusBtn, wBtn, plusBtn, muteBtn, delBtn);
+      head.append(tools);
       card.append(head);
 
+      // Block prompt textarea (directly editable without losing focus!)
       const ta = document.createElement("textarea");
-      ta.className = "ins-textarea";
-      ta.rows = 2;
+      ta.className = "blk-text";
+      ta.rows = estimateRows(block.sourceText);
       ta.value = block.sourceText;
-      ta.addEventListener("change", () => {
-        const nextText = ta.value.trim();
-        if (!nextText) {
-          void this.commitBlocks(
-            slot,
-            state,
-            removeBlock(state.blocks, block.id),
-          );
-          return;
-        }
-        void this.commitBlocks(
-          slot,
-          state,
-          updateBlockText(state.blocks, block.id, nextText),
+      ta.placeholder = "在此输入该块的英文提示词…";
+      ta.setAttribute("aria-label", "块内容 " + block.label);
+      ta.addEventListener("input", () => {
+        state.blocks = updateBlockText(state.blocks, block.id, ta.value);
+        state.dirty = true;
+        ta.rows = estimateRows(ta.value);
+        this.updateSyncBadge(state);
+      });
+      ta.addEventListener("blur", () => {
+        if (!state.dirty) return;
+        const cleaned = state.blocks.filter(
+          (b) => b.sourceText.trim() || b.muted,
         );
+        void this.commitBlocks(slot, state, cleaned, true, false);
+      });
+      ta.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          this.flushPendingEdits();
+        }
       });
       card.append(ta);
 
-      cards.append(card);
+      // Optional quick-swap drawer
+      if (state.swapOpenId === block.id && candidates.length > 0) {
+        const drawer = document.createElement("div");
+        drawer.className = "swap-drawer";
+        const lbl = document.createElement("span");
+        lbl.className = "swap-label";
+        lbl.textContent = block.category ? "同组替换：" : "替换为词块：";
+        drawer.append(lbl);
+        for (const cand of candidates.slice(0, 12)) {
+          const pill = document.createElement("button");
+          pill.type = "button";
+          pill.className = "swap-pill";
+          pill.textContent = cand.name;
+          pill.title = cand.content;
+          pill.setAttribute("aria-label", "替换为 " + cand.name);
+          pill.addEventListener("click", () => {
+            state.swapOpenId = null;
+            void this.commitBlocks(
+              slot,
+              state,
+              replaceBlockWithSnippet(state.blocks, block.id, cand),
+            );
+          });
+          drawer.append(pill);
+        }
+        card.append(drawer);
+      }
+
+      // Optional save-as-snippet button for custom freehand blocks
+      if (block.kind === "custom") {
+        const subfoot = document.createElement("div");
+        subfoot.className = "blk-subfoot";
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "ghost";
+        saveBtn.textContent = "＋ 存进词块库";
+        saveBtn.addEventListener("click", () => {
+          state.savingSnippetFor =
+            state.savingSnippetFor === block.id ? null : block.id;
+          this.renderSlot(slot, state);
+        });
+        subfoot.append(saveBtn);
+        card.append(subfoot);
+
+        if (state.savingSnippetFor === block.id) {
+          const form = document.createElement("div");
+          form.className = "save-inline";
+          const nameInput = document.createElement("input");
+          nameInput.className = "save-input";
+          nameInput.placeholder = "词块名称";
+          nameInput.value =
+            block.label !== "自由词"
+              ? block.label
+              : block.sourceText.split(",")[0]?.trim().slice(0, 24) || "";
+          const catInput = document.createElement("input");
+          catInput.className = "save-input";
+          catInput.placeholder = "所属大标签";
+          catInput.value =
+            target === "negative"
+              ? "负面词"
+              : target === "character"
+                ? "人物词"
+                : target === "characterNegative"
+                  ? "人物负面"
+                  : "主体";
+          const okBtn = document.createElement("button");
+          okBtn.type = "button";
+          okBtn.className = "accent";
+          okBtn.textContent = "保存";
+          okBtn.addEventListener("click", () => {
+            const name = nameInput.value.trim();
+            const category = catInput.value.trim();
+            const content = ta.value.trim() || block.sourceText;
+            if (!name || !category || !content) {
+              this.callbacks.onNotice("请填写词块名称和标签");
+              return;
+            }
+            void this.callbacks
+              .onSaveAsSnippet({ name, category, target, content })
+              .then(() => {
+                state.savingSnippetFor = null;
+                state.blocks = state.blocks.map((b) =>
+                  b.id === block.id
+                    ? {
+                        ...b,
+                        kind: "snippet",
+                        label: name,
+                        category,
+                        sourceText: content,
+                      }
+                    : b,
+                );
+                this.renderSlot(slot, state);
+              })
+              .catch((e) =>
+                this.callbacks.onNotice(
+                  e instanceof Error ? e.message : "保存词块失败",
+                ),
+              );
+          });
+          form.append(nameInput, catInput, okBtn);
+          card.append(form);
+        }
+      }
+
+      list.append(card);
     });
 
-    bar.append(cards);
+    shell.append(list);
 
+    // Bottom footer: add new block + clear note about titles/notes never sent to AI
     const foot = document.createElement("div");
-    foot.className = "card-foot";
+    foot.className = "foot";
     const addBtn = document.createElement("button");
     addBtn.type = "button";
-    addBtn.textContent = "＋ 新增自由块";
+    addBtn.textContent = "＋ 添加新块";
     addBtn.addEventListener("click", () => {
+      this.flushPendingEdits();
       const created = makeBlock({
         kind: "custom",
-        label: "自由词",
-        sourceText: "new tag",
+        label: "新词块",
+        sourceText: "",
       });
-      void this.commitBlocks(slot, state, [...state.blocks, created]);
+      state.blocks = [...state.blocks, created];
+      state.imported = true;
+      this.renderSlot(slot, state);
+      // Focus the newly added textarea right away
+      const newTa = state.shadow?.querySelector(
+        `[data-block-id="${created.id}"] textarea`,
+      ) as HTMLTextAreaElement | null;
+      newTa?.focus();
     });
     foot.append(addBtn);
-    bar.append(foot);
+
+    const hint = document.createElement("span");
+    hint.className = "foot-hint";
+    hint.textContent = "标题与注释仅本地展示，生图只发送英文词内容";
+    foot.append(hint);
+    shell.append(foot);
+
+    root.append(shell);
   }
 }

@@ -97,7 +97,10 @@ function install() {
       }
       const f = await form();
       if (m.owner && m.owner !== f.owner) throw Error("账号已切换");
-      if (m.op === "read") return capture();
+      if (m.op === "read") {
+        blocks.flushPendingEdits();
+        return capture();
+      }
       if (m.op === "undo") {
         if (!undoSnap || undoSnap.owner !== f.owner)
           throw Error("当前没有可撤回的页面写入记录");
@@ -328,6 +331,7 @@ function install() {
     )
       return;
     rememberQuote();
+    blocks.flushPendingEdits();
     if (!local || local.mode === "restore") return;
     e.preventDefault();
     e.stopImmediatePropagation();
