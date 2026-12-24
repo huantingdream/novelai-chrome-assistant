@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowDownToLine,
   ArrowUp,
+  ArrowUpRight,
   Blocks,
   Check,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   Trash2,
   UserRound,
   X,
+  Zap,
 } from "lucide-react";
 import { api, page, type State } from "./client.ts";
 import {
@@ -53,6 +55,8 @@ import { lifetime, stamp } from "./time.ts";
 import type { Run } from "./panel.tsx";
 
 const SNIPPET_VIEW_KEY = "nai-snippet-view";
+const SNIPPET_MODE_KEY = "nai-snippet-mode";
+const SNIPPET_DIRECT_OP_KEY = "nai-snippet-direct-op";
 function loadSnippetView(): "compact" | "cards" | null {
   try {
     const v = localStorage.getItem(SNIPPET_VIEW_KEY);
@@ -64,6 +68,32 @@ function loadSnippetView(): "compact" | "cards" | null {
 function saveSnippetView(v: "compact" | "cards") {
   try {
     localStorage.setItem(SNIPPET_VIEW_KEY, v);
+  } catch {}
+}
+function loadSnippetMode(): "assemble" | "direct" {
+  try {
+    const v = localStorage.getItem(SNIPPET_MODE_KEY);
+    return v === "direct" ? "direct" : "assemble";
+  } catch {
+    return "assemble";
+  }
+}
+function saveSnippetMode(v: "assemble" | "direct") {
+  try {
+    localStorage.setItem(SNIPPET_MODE_KEY, v);
+  } catch {}
+}
+function loadDirectOp(): "append" | "replace" {
+  try {
+    const v = localStorage.getItem(SNIPPET_DIRECT_OP_KEY);
+    return v === "replace" ? "replace" : "append";
+  } catch {
+    return "append";
+  }
+}
+function saveDirectOp(v: "append" | "replace") {
+  try {
+    localStorage.setItem(SNIPPET_DIRECT_OP_KEY, v);
   } catch {}
 }
 function loadWeights(owner: string): Record<string, number> {
@@ -130,6 +160,7 @@ function SnippetEditor({
   customCategories,
   owner,
   close,
+  onDelete,
   run,
 }: {
   init: Snippet;
@@ -138,6 +169,7 @@ function SnippetEditor({
   customCategories: SnippetCategory[];
   owner: string;
   close: () => void;
+  onDelete?: (item: Snippet) => void;
   run: Run;
 }) {
   useEffect(() => {
@@ -559,9 +591,24 @@ function SnippetEditor({
         </small>
       </section>
 
-      <button className="wide" onClick={close}>
-        取消编辑
-      </button>
+      <div className="row wrap">
+        <button className="grow" onClick={close}>
+          取消编辑
+        </button>
+        {init.createdAt && onDelete && (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              close();
+              onDelete(init);
+            }}
+          >
+            <Trash2 />
+            删除词块
+          </button>
+        )}
+      </div>
     </>
   );
 }
@@ -1006,6 +1053,12 @@ export function SnippetWorkbench({
   const [savedView, setSavedView] = useState<"compact" | "cards" | null>(() =>
     loadSnippetView(),
   );
+  const [workMode, setWorkMode] = useState<"assemble" | "direct">(() =>
+    loadSnippetMode(),
+  );
+  const [directOp, setDirectOp] = useState<"append" | "replace">(() =>
+    loadDirectOp(),
+  );
   const [editing, setEditing] = useState<Snippet | null>(null);
   const [manageCats, setManageCats] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -1235,10 +1288,42 @@ export function SnippetWorkbench({
         customCategories={customCategories}
         owner={owner}
         close={() => setEditing(null)}
+        onDelete={(item) => deleteSnippet(item, selectedIds.includes(item.id))}
         run={run}
       />
     );
   }
+
+  const switchWorkMode = (next: "assemble" | "direct") => {
+    setWorkMode(next);
+    saveSnippetMode(next);
+  };
+
+  const switchDirectOp = (next: "append" | "replace") => {
+    setDirectOp(next);
+    saveDirectOp(next);
+  };
+
+  const sendSingleToPage = (item: Snippet, mode: "append" | "replace") => {
+    const isChar =
+      item.target === "character" || item.target === "characterNegative";
+    const dest = isChar ? roleTargetLabel : "生图页";
+    return applyToPage(
+      {
+        positive: item.target === "positive" ? item.content : undefined,
+        negative: item.target === "negative" ? item.content : undefined,
+        character: item.target === "character" ? item.content : undefined,
+        characterNegative:
+          item.target === "characterNegative" ? item.content : undefined,
+        roleIndex,
+        blocks: buildSnippetSpecs([item]),
+      },
+      mode,
+      mode === "replace"
+        ? `已将「${item.name}」覆盖填入${dest}`
+        : `已追加「${item.name}」到${dest}`,
+    );
+  };
 
   const effectiveView: "compact" | "cards" =
     savedView ?? (snippets.length >= 10 ? "compact" : "cards");
@@ -1272,7 +1357,18 @@ export function SnippetWorkbench({
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
     });
 
-  const pickRandomFromVisible = () =>
+  const pickRandomFromVisible = () => {
+    if (workMode === "direct") {
+      if (!visible.length) {
+        run(async () => {
+          throw Error("当前筛选范围内没有可抽选的词块");
+        });
+        return;
+      }
+      const picked = visible[Math.floor(Math.random() * visible.length)];
+      sendSingleToPage(picked, directOp);
+      return;
+    }
     run(async () => {
       const candidates = visible.filter((s) => !selectedIds.includes(s.id));
       if (!candidates.length)
@@ -1285,6 +1381,7 @@ export function SnippetWorkbench({
       updateSelected([...selectedIds, picked.id]);
       return `已随机抽选词块「${picked.name}」`;
     });
+  };
 
   const newDraftForCurrentCategory = () =>
     freshSnippet(
@@ -1339,25 +1436,48 @@ export function SnippetWorkbench({
     const cls = targetClass(item.target);
     const isChar =
       item.target === "character" || item.target === "characterNegative";
+    const isDirect = workMode === "direct";
+    const handlePrimaryClick = () => {
+      if (isDirect) sendSingleToPage(item, directOp);
+      else toggleSelect(item.id);
+    };
     return (
       <section
         key={item.id}
-        className={"snippet-card" + (picked ? " picked" + cls : "")}
+        className={
+          "snippet-card" + (!isDirect && picked ? " picked" + cls : "")
+        }
       >
         <div className="row card-head">
           <button
             type="button"
-            aria-pressed={picked}
-            aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
-            className={"snippet-pick" + (picked ? " on" + cls : "")}
-            onClick={() => toggleSelect(item.id)}
+            aria-pressed={isDirect ? undefined : picked}
+            aria-label={
+              isDirect
+                ? `放入页面 ${item.name}`
+                : (picked ? "移出拼装 " : "加入拼装 ") + item.name
+            }
+            className={
+              "snippet-pick" + (!isDirect && picked ? " on" + cls : "")
+            }
+            title={
+              isDirect
+                ? directOp === "replace"
+                  ? "点击直接覆盖填入生图页"
+                  : "点击直接追加到生图页"
+                : undefined
+            }
+            onClick={handlePrimaryClick}
           >
-            {picked ? `#${orderIndex + 1}` : <Plus />}
+            {isDirect ? (
+              <ArrowUpRight />
+            ) : picked ? (
+              `#${orderIndex + 1}`
+            ) : (
+              <Plus />
+            )}
           </button>
-          <div
-            className="grow snippet-click-area"
-            onClick={() => toggleSelect(item.id)}
-          >
+          <div className="grow snippet-click-area" onClick={handlePrimaryClick}>
             <strong>{item.name}</strong>
             <div className="preset-meta">
               <span className={"tag-pill " + tone}>{item.category}</span>
@@ -1423,40 +1543,35 @@ export function SnippetWorkbench({
 
         <div
           className="preset-snippet snippet-click-area"
-          onClick={() => toggleSelect(item.id)}
+          onClick={handlePrimaryClick}
         >
           {item.content}
         </div>
 
         <div className="row">
           <small>
-            {picked ? `已在拼装台第 ${orderIndex + 1} 位` : "点击卡片加入拼装"}
+            {isDirect
+              ? directOp === "replace"
+                ? "点击卡片直接覆盖填入页面"
+                : "点击卡片直接追加到页面"
+              : picked
+                ? `已在拼装台第 ${orderIndex + 1} 位`
+                : "点击卡片加入拼装"}
           </small>
           <span className="spacer" />
           <button
             className="link"
             onClick={() =>
-              applyToPage(
-                {
-                  positive:
-                    item.target === "positive" ? item.content : undefined,
-                  negative:
-                    item.target === "negative" ? item.content : undefined,
-                  character:
-                    item.target === "character" ? item.content : undefined,
-                  characterNegative:
-                    item.target === "characterNegative"
-                      ? item.content
-                      : undefined,
-                  roleIndex,
-                  blocks: buildSnippetSpecs([item]),
-                },
-                "append",
-                `已追加「${item.name}」到${isChar ? roleTargetLabel : "生图页"}`,
-              )
+              sendSingleToPage(item, isDirect ? directOp : "append")
             }
           >
-            {isChar ? `+ 追加到${roleTargetLabel}` : "+ 追加到页面"}
+            {isDirect && directOp === "replace"
+              ? isChar
+                ? `覆盖到${roleTargetLabel}`
+                : "覆盖到页面"
+              : isChar
+                ? `+ 追加到${roleTargetLabel}`
+                : "+ 追加到页面"}
           </button>
         </div>
       </section>
@@ -1467,13 +1582,14 @@ export function SnippetWorkbench({
     const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
     const picked = orderIndex >= 0;
     const cls = targetClass(item.target);
+    const isDirect = workMode === "direct";
     return (
       <div
         key={item.id}
         className={
           "snippet-chip-item" +
           cls +
-          (picked ? " picked" : "") +
+          (!isDirect && picked ? " picked" : "") +
           (item.pinned ? " is-pinned" : "")
         }
         title={[
@@ -1485,11 +1601,17 @@ export function SnippetWorkbench({
         <button
           type="button"
           className="snippet-chip-main"
-          aria-pressed={picked}
-          aria-label={(picked ? "移出拼装 " : "加入拼装 ") + item.name}
-          onClick={() => toggleSelect(item.id)}
+          aria-pressed={isDirect ? undefined : picked}
+          aria-label={
+            isDirect
+              ? `放入页面 ${item.name}`
+              : (picked ? "移出拼装 " : "加入拼装 ") + item.name
+          }
+          onClick={() =>
+            isDirect ? sendSingleToPage(item, directOp) : toggleSelect(item.id)
+          }
         >
-          {picked ? (
+          {!isDirect && picked ? (
             <span className="snippet-chip-order">#{orderIndex + 1}</span>
           ) : (
             <span className={"snippet-chip-dot" + cls} aria-hidden="true" />
@@ -1497,14 +1619,34 @@ export function SnippetWorkbench({
           <span className="snippet-chip-name">{item.name}</span>
           {item.pinned && <Star className="snippet-chip-star" />}
         </button>
+        {!isDirect && (
+          <button
+            type="button"
+            className="snippet-chip-act send"
+            aria-label={"直接放入页面 " + item.name}
+            title="单独直接追加到生图页"
+            onClick={() => sendSingleToPage(item, "append")}
+          >
+            <ArrowUpRight />
+          </button>
+        )}
         <button
           type="button"
-          className="snippet-chip-edit"
+          className="snippet-chip-act"
           aria-label={"编辑 " + item.name}
           title="编辑词块"
           onClick={() => setEditing(item)}
         >
           <Pencil />
+        </button>
+        <button
+          type="button"
+          className="snippet-chip-act del"
+          aria-label={"删除词块 " + item.name}
+          title="删除词块（支持撤销）"
+          onClick={() => deleteSnippet(item, picked)}
+        >
+          <X />
         </button>
       </div>
     );
@@ -1517,8 +1659,18 @@ export function SnippetWorkbench({
       list.map(renderSnippetCard)
     );
 
+  const hasCharacterSnippets = snippets.some(
+    (s) => s.target === "character" || s.target === "characterNegative",
+  );
+
   return (
-    <div className={assembled.items.length > 0 ? "has-assembly-dock" : ""}>
+    <div
+      className={
+        workMode === "assemble" && assembled.items.length > 0
+          ? "has-assembly-dock"
+          : ""
+      }
+    >
       <div className="row title-bar">
         <h2>
           词块库 <em>{snippets.length}</em>
@@ -1580,261 +1732,353 @@ export function SnippetWorkbench({
         />
       )}
 
-      <section
-        className={"assembly-tray" + (assembled.items.length ? " active" : "")}
-      >
-        <div className="row">
-          <Blocks />
-          <h3>
-            拼装台
-            {assembled.items.length > 0 && <em>{assembled.items.length} 块</em>}
-          </h3>
-          <span className="spacer" />
-          {assembled.items.length > 0 && (
-            <>
+      {snippets.length > 0 && (
+        <div className="snippet-mode-bar">
+          <div
+            className="snippet-mode-seg"
+            role="tablist"
+            aria-label="词块点击行为"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workMode === "direct"}
+              className={workMode === "direct" ? "on" : ""}
+              title="点击任意词块直接单独放入 NovelAI 生图页"
+              onClick={() => switchWorkMode("direct")}
+            >
+              <Zap />
+              直放页面
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workMode === "assemble"}
+              className={workMode === "assemble" ? "on" : ""}
+              title="多选词块在拼装台组合、调序、调权后统一填入"
+              onClick={() => switchWorkMode("assemble")}
+            >
+              <Blocks />
+              多选拼装
+            </button>
+          </div>
+          {workMode === "direct" && (
+            <div
+              className="snippet-mode-seg compact-seg"
+              role="tablist"
+              aria-label="直放写入方式"
+            >
               <button
-                className="link"
-                title="复制拼装后的提示词"
-                onClick={() =>
-                  run(async () => {
-                    const sections = [
-                      assembled.positive && ["基础正向", assembled.positive],
-                      assembled.negative && ["基础反向", assembled.negative],
-                      assembled.character && ["人物正向", assembled.character],
-                      assembled.characterNegative && [
-                        "人物反向",
-                        assembled.characterNegative,
-                      ],
-                    ].filter(Boolean) as [string, string][];
-                    const text =
-                      sections.length === 1
-                        ? sections[0][1]
-                        : sections
-                            .map(([title, body]) => `${title}：\n${body}`)
-                            .join("\n\n");
-                    await navigator.clipboard.writeText(text);
-                    return "已复制拼装结果";
-                  })
-                }
+                type="button"
+                role="tab"
+                aria-selected={directOp === "append"}
+                className={directOp === "append" ? "on" : ""}
+                onClick={() => switchDirectOp("append")}
               >
-                <ClipboardCopy />
-                复制
+                追加
               </button>
-              <button className="link" onClick={() => updateSelected([])}>
-                清空
+              <button
+                type="button"
+                role="tab"
+                aria-selected={directOp === "replace"}
+                className={directOp === "replace" ? "on" : ""}
+                onClick={() => switchDirectOp("replace")}
+              >
+                覆盖
               </button>
-            </>
+            </div>
           )}
         </div>
+      )}
 
-        {!assembled.items.length ? (
-          <small style={{ marginTop: 4 }}>
-            点击下方词块卡片即可勾选加入拼装，支持基础正向/反向与人物正向/反向词自由组合。
+      {workMode === "direct" && snippets.length > 0 && (
+        <div className="direct-hint-bar">
+          <small className="grow">
+            点任意词块即可单独{directOp === "replace" ? "覆盖填入" : "追加到"}
+            生图页（支持顶部撤回）
           </small>
-        ) : (
-          <>
-            <div className="assembly-order">
-              {assembled.items.map((item, idx) => {
-                const w = weights[item.id] ?? 1;
-                const hasCustomW = Math.abs(w - 1) >= 0.001;
-                return (
-                  <div
-                    key={item.id}
-                    className={"assembly-chip" + targetClass(item.target)}
-                  >
-                    <span className="assembly-index">{idx + 1}</span>
-                    <span className="assembly-label">
-                      <b>
-                        {item.category}
-                        {item.subgroup ? ` / ${item.subgroup}` : ""}
-                      </b>{" "}
-                      · {item.name}
-                    </span>
-                    <span
-                      className="weight-stepper"
-                      title="临时微调此词块拼装权重"
+          {hasCharacterSnippets && (
+            <select
+              aria-label="直放人物目标"
+              className="direct-role-select"
+              value={String(roleIndex)}
+              onChange={(e) => setRoleIndex(Number(e.target.value))}
+            >
+              {[0, 1, 2, 3, 4, 5].map((i) => (
+                <option key={i} value={String(i)}>
+                  角色 #{i + 1}
+                </option>
+              ))}
+              <option value="-1">＋ 新角色</option>
+            </select>
+          )}
+        </div>
+      )}
+
+      {workMode === "assemble" && (
+        <section
+          className={
+            "assembly-tray" + (assembled.items.length ? " active" : "")
+          }
+        >
+          <div className="row">
+            <Blocks />
+            <h3>
+              拼装台
+              {assembled.items.length > 0 && (
+                <em>{assembled.items.length} 块</em>
+              )}
+            </h3>
+            <span className="spacer" />
+            {assembled.items.length > 0 && (
+              <>
+                <button
+                  className="link"
+                  title="复制拼装后的提示词"
+                  onClick={() =>
+                    run(async () => {
+                      const sections = [
+                        assembled.positive && ["基础正向", assembled.positive],
+                        assembled.negative && ["基础反向", assembled.negative],
+                        assembled.character && [
+                          "人物正向",
+                          assembled.character,
+                        ],
+                        assembled.characterNegative && [
+                          "人物反向",
+                          assembled.characterNegative,
+                        ],
+                      ].filter(Boolean) as [string, string][];
+                      const text =
+                        sections.length === 1
+                          ? sections[0][1]
+                          : sections
+                              .map(([title, body]) => `${title}：\n${body}`)
+                              .join("\n\n");
+                      await navigator.clipboard.writeText(text);
+                      return "已复制拼装结果";
+                    })
+                  }
+                >
+                  <ClipboardCopy />
+                  复制
+                </button>
+                <button className="link" onClick={() => updateSelected([])}>
+                  清空
+                </button>
+              </>
+            )}
+          </div>
+
+          {!assembled.items.length ? (
+            <small style={{ marginTop: 4 }}>
+              点击下方词块卡片即可勾选加入拼装，支持基础正向/反向与人物正向/反向词自由组合。
+            </small>
+          ) : (
+            <>
+              <div className="assembly-order">
+                {assembled.items.map((item, idx) => {
+                  const w = weights[item.id] ?? 1;
+                  const hasCustomW = Math.abs(w - 1) >= 0.001;
+                  return (
+                    <div
+                      key={item.id}
+                      className={"assembly-chip" + targetClass(item.target)}
                     >
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={"降低权重 " + item.name}
-                        onClick={() => adjustWeight(item.id, -0.1)}
+                      <span className="assembly-index">{idx + 1}</span>
+                      <span className="assembly-label">
+                        <b>
+                          {item.category}
+                          {item.subgroup ? ` / ${item.subgroup}` : ""}
+                        </b>{" "}
+                        · {item.name}
+                      </span>
+                      <span
+                        className="weight-stepper"
+                        title="临时微调此词块拼装权重"
                       >
-                        <Minus />
-                      </button>
-                      {hasCustomW && (
                         <button
                           type="button"
-                          className="weight-badge"
-                          title="点击重置为 1.0"
-                          onClick={() => adjustWeight(item.id, 1 - w)}
+                          className="icon"
+                          aria-label={"降低权重 " + item.name}
+                          onClick={() => adjustWeight(item.id, -0.1)}
                         >
-                          {formatWeightNumber(w)}x
+                          <Minus />
                         </button>
-                      )}
+                        {hasCustomW && (
+                          <button
+                            type="button"
+                            className="weight-badge"
+                            title="点击重置为 1.0"
+                            onClick={() => adjustWeight(item.id, 1 - w)}
+                          >
+                            {formatWeightNumber(w)}x
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={"增加权重 " + item.name}
+                          onClick={() => adjustWeight(item.id, 0.1)}
+                        >
+                          <Plus />
+                        </button>
+                      </span>
                       <button
-                        type="button"
                         className="icon"
-                        aria-label={"增加权重 " + item.name}
-                        onClick={() => adjustWeight(item.id, 0.1)}
+                        aria-label={"前移 " + item.name}
+                        disabled={idx === 0}
+                        onClick={() => moveSelected(item.id, -1)}
                       >
-                        <Plus />
+                        <ArrowUp />
                       </button>
-                    </span>
-                    <button
-                      className="icon"
-                      aria-label={"前移 " + item.name}
-                      disabled={idx === 0}
-                      onClick={() => moveSelected(item.id, -1)}
-                    >
-                      <ArrowUp />
-                    </button>
-                    <button
-                      className="icon"
-                      aria-label={"后移 " + item.name}
-                      disabled={idx === assembled.items.length - 1}
-                      onClick={() => moveSelected(item.id, 1)}
-                    >
-                      <ArrowDown />
-                    </button>
-                    <button
-                      className="icon danger"
-                      aria-label={"移出 " + item.name}
-                      onClick={() => toggleSelect(item.id)}
-                    >
-                      <X />
-                    </button>
+                      <button
+                        className="icon"
+                        aria-label={"后移 " + item.name}
+                        disabled={idx === assembled.items.length - 1}
+                        onClick={() => moveSelected(item.id, 1)}
+                      >
+                        <ArrowDown />
+                      </button>
+                      <button
+                        className="icon danger"
+                        aria-label={"移出 " + item.name}
+                        onClick={() => toggleSelect(item.id)}
+                      >
+                        <X />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {hasCharacterSelected && (
+                <label className="role-target-row">
+                  <span className="row" style={{ gap: 5 }}>
+                    <UserRound />
+                    人物词写入目标
+                  </span>
+                  <select
+                    aria-label="人物词写入目标"
+                    value={String(roleIndex)}
+                    onChange={(e) => setRoleIndex(Number(e.target.value))}
+                  >
+                    {[0, 1, 2, 3, 4, 5].map((i) => (
+                      <option key={i} value={String(i)}>
+                        角色 #{i + 1}（无则自动创建）
+                      </option>
+                    ))}
+                    <option value="-1">＋ 新增角色槽位</option>
+                  </select>
+                </label>
+              )}
+
+              {assembled.positive && (
+                <div className="assembly-preview-block">
+                  <small>基础正向预览</small>
+                  <div
+                    className="split-preview"
+                    aria-label="正向拼接预览"
+                    style={{ marginBottom: 4 }}
+                  >
+                    {assembled.positive}
                   </div>
-                );
-              })}
-            </div>
-
-            {hasCharacterSelected && (
-              <label className="role-target-row">
-                <span className="row" style={{ gap: 5 }}>
-                  <UserRound />
-                  人物词写入目标
-                </span>
-                <select
-                  aria-label="人物词写入目标"
-                  value={String(roleIndex)}
-                  onChange={(e) => setRoleIndex(Number(e.target.value))}
-                >
-                  {[0, 1, 2, 3, 4, 5].map((i) => (
-                    <option key={i} value={String(i)}>
-                      角色 #{i + 1}（无则自动创建）
-                    </option>
-                  ))}
-                  <option value="-1">＋ 新增角色槽位</option>
-                </select>
-              </label>
-            )}
-
-            {assembled.positive && (
-              <div className="assembly-preview-block">
-                <small>基础正向预览</small>
-                <div
-                  className="split-preview"
-                  aria-label="正向拼接预览"
-                  style={{ marginBottom: 4 }}
-                >
-                  {assembled.positive}
                 </div>
-              </div>
-            )}
+              )}
 
-            {assembled.negative && (
-              <div className="assembly-preview-block">
-                <small>基础反向预览</small>
-                <div
-                  className="split-preview negative-preview"
-                  aria-label="反向拼接预览"
-                  style={{ marginBottom: 4 }}
-                >
-                  {assembled.negative}
+              {assembled.negative && (
+                <div className="assembly-preview-block">
+                  <small>基础反向预览</small>
+                  <div
+                    className="split-preview negative-preview"
+                    aria-label="反向拼接预览"
+                    style={{ marginBottom: 4 }}
+                  >
+                    {assembled.negative}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {assembled.character && (
-              <div className="assembly-preview-block">
-                <small>人物正向预览（{roleTargetLabel}）</small>
-                <div
-                  className="split-preview character-preview"
-                  aria-label="人物正向拼接预览"
-                  style={{ marginBottom: 4 }}
-                >
-                  {assembled.character}
+              {assembled.character && (
+                <div className="assembly-preview-block">
+                  <small>人物正向预览（{roleTargetLabel}）</small>
+                  <div
+                    className="split-preview character-preview"
+                    aria-label="人物正向拼接预览"
+                    style={{ marginBottom: 4 }}
+                  >
+                    {assembled.character}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            {assembled.characterNegative && (
-              <div className="assembly-preview-block">
-                <small>人物反向预览（{roleTargetLabel}）</small>
-                <div
-                  className="split-preview char-neg-preview"
-                  aria-label="人物反向拼接预览"
-                  style={{ marginBottom: 4 }}
-                >
-                  {assembled.characterNegative}
+              {assembled.characterNegative && (
+                <div className="assembly-preview-block">
+                  <small>人物反向预览（{roleTargetLabel}）</small>
+                  <div
+                    className="split-preview char-neg-preview"
+                    aria-label="人物反向拼接预览"
+                    style={{ marginBottom: 4 }}
+                  >
+                    {assembled.characterNegative}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
-            <div className="row wrap" style={{ marginBottom: 0 }}>
-              <button
-                className="primary"
-                onClick={() =>
-                  applyToPage(
-                    {
-                      positive: assembled.positive,
-                      negative: assembled.negative,
-                      character: assembled.character,
-                      characterNegative: assembled.characterNegative,
-                      roleIndex,
-                      blocks: buildSnippetSpecs(assembled.items, weights),
-                    },
-                    "append",
-                  )
-                }
-              >
-                <Plus />
-                追加到页面
-              </button>
-              <button
-                className="tonal"
-                onClick={() =>
-                  applyToPage(
-                    {
-                      positive: assembled.positive,
-                      negative: assembled.negative,
-                      character: assembled.character,
-                      characterNegative: assembled.characterNegative,
-                      roleIndex,
-                      blocks: buildSnippetSpecs(assembled.items, weights),
-                    },
-                    "replace",
-                  )
-                }
-              >
-                覆盖填入
-              </button>
-              <button
-                onClick={() =>
-                  onCreatePreset(presetFromAssembly(assembled, "", weights))
-                }
-              >
-                <Layers />
-                存为整套预设
-              </button>
-            </div>
-            <small style={{ marginTop: 6 }}>
-              仅写入本次选中的栏位，未选栏位保持生图页原样。
-            </small>
-          </>
-        )}
-      </section>
+              <div className="row wrap" style={{ marginBottom: 0 }}>
+                <button
+                  className="primary"
+                  onClick={() =>
+                    applyToPage(
+                      {
+                        positive: assembled.positive,
+                        negative: assembled.negative,
+                        character: assembled.character,
+                        characterNegative: assembled.characterNegative,
+                        roleIndex,
+                        blocks: buildSnippetSpecs(assembled.items, weights),
+                      },
+                      "append",
+                    )
+                  }
+                >
+                  <Plus />
+                  追加到页面
+                </button>
+                <button
+                  className="tonal"
+                  onClick={() =>
+                    applyToPage(
+                      {
+                        positive: assembled.positive,
+                        negative: assembled.negative,
+                        character: assembled.character,
+                        characterNegative: assembled.characterNegative,
+                        roleIndex,
+                        blocks: buildSnippetSpecs(assembled.items, weights),
+                      },
+                      "replace",
+                    )
+                  }
+                >
+                  覆盖填入
+                </button>
+                <button
+                  onClick={() =>
+                    onCreatePreset(presetFromAssembly(assembled, "", weights))
+                  }
+                >
+                  <Layers />
+                  存为整套预设
+                </button>
+              </div>
+              <small style={{ marginTop: 6 }}>
+                仅写入本次选中的栏位，未选栏位保持生图页原样。
+              </small>
+            </>
+          )}
+        </section>
+      )}
 
       {categories.length > 0 && (
         <div className="filter-bar" role="tablist" aria-label="词块标签筛选">
@@ -2001,7 +2245,7 @@ export function SnippetWorkbench({
           ))
         : renderSnippetList(visible)}
 
-      {assembled.items.length > 0 && (
+      {workMode === "assemble" && assembled.items.length > 0 && (
         <div className="assembly-dock" aria-label="快捷拼装操作条">
           <button
             type="button"

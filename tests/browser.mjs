@@ -1383,6 +1383,58 @@ try {
     // Restore original draft in raw box before subsequent account verify check
     await fillRawPrompt("keep this draft");
     await panel.bringToFront();
+
+    // v1.11.1 E2E: Compact chip delete + undo, quick-send, and Direct-to-Page single-click mode
+    const beforeChipCount = await panel.locator(".snippet-chip-item").count();
+    await panel.getByRole("button", { name: "删除词块 俯视镜头" }).click();
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤销" })
+      .waitFor();
+    assert.equal(
+      await panel.locator(".snippet-chip-item").count(),
+      beforeChipCount - 1,
+    );
+    await panel
+      .getByRole("status")
+      .getByRole("button", { name: "撤销" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /已恢复词块/ })
+      .waitFor();
+    assert.equal(
+      await panel.locator(".snippet-chip-item").count(),
+      beforeChipCount,
+    );
+    // In assemble mode, compact chip also has a one-click direct-send icon button
+    await panel.getByRole("button", { name: "直接放入页面 俯视镜头" }).click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已追加「俯视镜头」到生图页" })
+      .waitFor();
+
+    // Switch to Direct-to-Page mode: assembly tray hides and clicking a chip directly adds a card to page
+    await panel.getByRole("tab", { name: "直放页面" }).click();
+    assert.equal(await panel.locator(".assembly-tray").count(), 0);
+    await panel.getByRole("button", { name: "放入页面 银发" }).click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已追加「银发」到生图页" })
+      .waitFor();
+    await page.bringToFront();
+    await page
+      .locator('[data-nai-blocks-slot="positive"]')
+      .getByLabel("块标题 俯视镜头")
+      .waitFor();
+    await page
+      .locator('[data-nai-blocks-slot="positive"]')
+      .getByLabel("块标题 银发")
+      .waitFor();
+    await fillRawPrompt("keep this draft");
+    await panel.bringToFront();
+    await panel.getByRole("tab", { name: "多选拼装" }).click();
+    console.log("v1.11.1 compact chip delete/undo and direct-to-page mode OK");
     console.log(
       "v1.11.0 clean minimalist prompt cards (title, auto-custom on edit, copy, X delete, zero polling) OK",
     );
