@@ -389,3 +389,105 @@ test("testAiProfile & fetchAiModels handle auth errors and model filtering", asy
   );
   assert.deepEqual(models, ["gemini-2.5-flash", "gemini-2.5-pro"]);
 });
+
+test("OpenAI GPT-5/reasoning models use max_completion_tokens and auto-adapt on HTTP 400", async () => {
+  // 1. Known GPT-5 / o-series model uses max_completion_tokens upfront without temperature
+  const gpt5Bodies: any[] = [];
+  const gpt5Fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    gpt5Bodies.push(JSON.parse(String(init?.body)));
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "OK" } }],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const gpt5Test = await testAiProfile(
+    {
+      protocol: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-5-mini",
+    },
+    "sk-test",
+    gpt5Fetch,
+  );
+  assert.equal(gpt5Test.ok, true);
+  assert.equal(gpt5Bodies.length, 1);
+  assert.equal("max_tokens" in gpt5Bodies[0], false);
+  assert.equal("temperature" in gpt5Bodies[0], false);
+  assert.ok(gpt5Bodies[0].max_completion_tokens >= 512);
+
+  // 2. Custom/aliased model that rejects max_tokens then temperature adapts transparently
+  const fallbackBodies: any[] = [];
+  const fallbackFetch = (async (
+    _url: RequestInfo | URL,
+    init?: RequestInit,
+  ) => {
+    const body = JSON.parse(String(init?.body));
+    fallbackBodies.push(body);
+    if ("max_tokens" in body) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message:
+              "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+          },
+        }),
+        { status: 400 },
+      );
+    }
+    if ("temperature" in body) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message:
+              "Unsupported value: 'temperature' does not support 0.7 with this model. Only the default (1) value is supported.",
+          },
+        }),
+        { status: 400 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                positive: "1girl, starry sky, soft glow",
+                negative: "lowres",
+                roles: [],
+                summary: "星空少女",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const res = await convertNaturalToPrompt(
+    {
+      protocol: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      model: "custom-reasoning-alias",
+    },
+    "sk-test",
+    {
+      input: "星空下的少女",
+      mode: "generate",
+      style: "auto",
+      syntax: "nai_v5",
+      includeNegative: true,
+      splitCharacters: false,
+    },
+    fallbackFetch,
+  );
+  assert.equal(res.positive, "1girl, starry sky, soft glow");
+  assert.equal(fallbackBodies.length, 3);
+  assert.ok("max_tokens" in fallbackBodies[0]);
+  assert.ok("max_completion_tokens" in fallbackBodies[1]);
+  assert.equal("temperature" in fallbackBodies[2], false);
+  assert.ok(fallbackBodies[2].max_completion_tokens >= 4096);
+});

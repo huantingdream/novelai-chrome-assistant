@@ -1,3 +1,8 @@
+# 1.12.1 验收记录
+
+- **修复 OpenAI 新模型 `max_tokens` / `temperature` 400 兼容问题**：`src/ai.ts` 针对 OpenAI GPT-5 / o1 / o3 / o4 系列模型默认改发 `max_completion_tokens`（并预留推理 token 预算，省略不兼容的自定义 `temperature`），同时对任意 OpenAI 兼容端点增加 HTTP 400 参数自动适配重试（遇到 `'max_tokens' is not supported` 自动切为 `max_completion_tokens`，遇到不支持的 `temperature` 自动省略重发，遇到反向下游代理不支持 `max_completion_tokens` 亦可回退 `max_tokens`），并针对推理模型 `finish_reason === "length"` 返回空正文给出明确提示。
+- **自动化验证**：类型检查（`npm run check`）、82 项单元测试（新增 `tests/ai.test.ts` 中 GPT-5 优先参数与 400 两步自动降级重试回归用例）及隔离 Chrome 端到端回归全部通过。
+
 # 1.12.0 验收记录
 
 - **多协议 AI 接口接入与本地加密密钥库**：新增 `src/ai.ts`、`src/ai-vault.ts` 与 `src/ai-settings-ui.tsx`，在「设置 → AI」支持保存与切换多组 AI 配置，覆盖 **OpenAI 兼容协议**（内置 DeepSeek / OpenAI / OpenRouter / 硅基流动 / 本地 Ollama 快捷模板，并兼容任意中转站）、**Google Gemini 原生**与 **Anthropic Claude 原生**；支持按需拉取模型列表与连接测试。`public/manifest.json` 在 `optional_host_permissions` 中补充 `http://localhost/*` 与 `http://127.0.0.1/*` 供本地模型按需授权；远程接口强制 HTTPS，API Key 经 Web Crypto AES-GCM 加密或会话内存隔离存储于本机，不参与任何备份或云同步，且不向网页上下文开放任何 AI 通信操作。

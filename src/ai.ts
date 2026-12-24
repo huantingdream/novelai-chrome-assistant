@@ -512,6 +512,48 @@ function extractApiError(status: number, bodyText: string): string {
   return `AI 请求失败 (HTTP ${status})${suffix}`;
 }
 
+function prefersCompletionTokens(model: string): boolean {
+  return /(?:^|\/)(?:o1|o3|o4|gpt-5)(?:$|[-._:])/i.test(model.trim());
+}
+
+function adaptOpenAiBodyOn400(
+  body: Record<string, unknown>,
+  rawError: string,
+): boolean {
+  let changed = false;
+  if (
+    "max_tokens" in body &&
+    /max_completion_tokens|['"`]?max_tokens['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported)/i.test(
+      rawError,
+    )
+  ) {
+    const prev = Number(body.max_tokens) || 1024;
+    delete body.max_tokens;
+    body.max_completion_tokens = Math.max(prev, prev <= 64 ? 512 : 4096);
+    changed = true;
+  } else if (
+    "max_completion_tokens" in body &&
+    /['"`]?max_completion_tokens['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported|unknown|unrecognized)/i.test(
+      rawError,
+    )
+  ) {
+    const prev = Number(body.max_completion_tokens) || 1800;
+    delete body.max_completion_tokens;
+    body.max_tokens = Math.min(prev, 2048);
+    changed = true;
+  }
+  if (
+    "temperature" in body &&
+    /temperature[\s\S]{0,80}(?:not\s+support|unsupported|only\s+the\s+default|not\s+allowed)/i.test(
+      rawError,
+    )
+  ) {
+    delete body.temperature;
+    changed = true;
+  }
+  return changed;
+}
+
 export async function callAiChat(params: {
   protocol: AiProtocol;
   baseUrl: string;
@@ -551,14 +593,24 @@ export async function callAiChat(params: {
 
   if (params.protocol === "openai") {
     if (key) headers.authorization = `Bearer ${key}`;
+    const modern = prefersCompletionTokens(params.model);
     body = {
       model: params.model.trim(),
       messages: [
         { role: "system", content: params.system },
         { role: "user", content: params.user },
       ],
-      temperature: temp,
-      max_tokens: maxTokens,
+      ...(modern
+        ? {
+            max_completion_tokens: Math.max(
+              maxTokens,
+              maxTokens <= 64 ? 512 : 4096,
+            ),
+          }
+        : {
+            temperature: temp,
+            max_tokens: maxTokens,
+          }),
     };
   } else if (params.protocol === "gemini") {
     if (key) headers["x-goog-api-key"] = key;
@@ -592,36 +644,47 @@ export async function callAiChat(params: {
     };
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(
-    () => controller.abort(),
-    params.timeoutMs ?? 60_000,
-  );
   const started = Date.now();
-  let res: Response;
-  try {
-    res = await fetcher(endpoint, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err: any) {
-    if (err?.name === "AbortError") {
-      throw Error("AI 响应超时，请稍后重试或切换更快的模型");
-    }
-    throw Error(
-      `无法连接到 AI 接口（${new URL(endpoint).host}），请检查网络、代理或服务是否启动`,
+  let rawBody = "";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(),
+      params.timeoutMs ?? 60_000,
     );
-  } finally {
-    clearTimeout(timer);
+    let res: Response;
+    try {
+      res = await fetcher(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw Error("AI 响应超时，请稍后重试或切换更快的模型");
+      }
+      throw Error(
+        `无法连接到 AI 接口（${new URL(endpoint).host}），请检查网络、代理或服务是否启动`,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+
+    rawBody = await res.text();
+    if (res.ok) break;
+    if (
+      params.protocol === "openai" &&
+      res.status === 400 &&
+      attempt < 2 &&
+      adaptOpenAiBodyOn400(body, rawBody)
+    ) {
+      continue;
+    }
+    throw Error(extractApiError(res.status, rawBody));
   }
 
   const elapsedMs = Math.max(1, Date.now() - started);
-  const rawBody = await res.text();
-  if (!res.ok) {
-    throw Error(extractApiError(res.status, rawBody));
-  }
 
   let data: any;
   try {
@@ -665,6 +728,14 @@ export async function callAiChat(params: {
   }
 
   if (!text.trim()) {
+    if (
+      params.protocol === "openai" &&
+      data?.choices?.[0]?.finish_reason === "length"
+    ) {
+      throw Error(
+        "AI 推理耗尽了输出额度导致正文为空，建议更换更轻快的对话模型或简化描述",
+      );
+    }
     throw Error("AI 返回内容为空，请确认模型支持文本对话生成");
   }
   return { text, elapsedMs };
