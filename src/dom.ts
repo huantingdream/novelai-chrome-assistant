@@ -5,9 +5,14 @@ import { mergePromptText, normalizePromptLines } from "./snippets.ts";
 const sleep = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const many = (s: string, root: ParentNode = document) =>
   Array.from(root.querySelectorAll<HTMLElement>(s));
-const shown = (el: HTMLElement) =>
-  !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) &&
-  getComputedStyle(el).visibility !== "hidden";
+const shown = (el: HTMLElement) => {
+  if (!el.isConnected) return false;
+  if (el.closest('[data-nai-raw-masked="1"]')) return true;
+  return (
+    !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) &&
+    getComputedStyle(el).visibility !== "hidden"
+  );
+};
 const first = (s: string) => many(s).find(shown);
 const BLOCK_TAGS = new Set([
   "P",

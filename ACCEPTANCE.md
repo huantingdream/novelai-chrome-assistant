@@ -1,3 +1,9 @@
+# 1.10.2 验收记录
+
+- **彻底消除真实页面静止抖动**：将隐藏原生 ProseMirror 的遮罩改为 `position: fixed; left: -10000px` 保持真实 `360×80` 尺寸脱离文档流，`dom.ts` `shown()` 显式豁免已遮罩节点彻底杜绝隐藏后可见性震荡；`content.ts` `MutationObserver` 忽略自身宿主节点变更，`page-blocks-ui.ts` 增加 `lastKnownRawText` 快速跳过，且 `page-blocks.ts` `reconcileBlocks` 复用自由词块稳定 ID 与标题/注释。
+- **宽裕 3 层卡片美学与自定义滚动条/下拉框**：在 340~440px 窄栏下重构为顶行身份（仅 2~3 精简图标）+ 中间 `13.5px` 大方易读正文 + 底行宽裕注释栏与权重胶囊；顶栏改用分段切换胶囊 `[ 积木框 | 原版框 ]`；在积木框 Shadow DOM 与侧边栏全局样式中统一引入 5~6px 暗色圆角细滚动条，并为侧边栏 `<select>` 定制矢量箭头外观告别原生灰控件。
+- **自动化验证**：类型检查、75 项单元测试（新增自由词块稳定 ID 与注释留存测试）及隔离 Chrome 端到端回归全部通过。
+
 # 1.10.1 验收记录
 
 - **根治积木输入框抖动**：`src/page-blocks-ui.ts` 新增 `renderSignature` 脏检查（空闲 `MutationObserver` / 定时同步零 DOM 重建），`src/dom.ts` 的 `writeSlotText` 锁定并恢复窗口与可滚动祖先容器滚动位置，提示词区改用真实 `scrollHeight` 精准自适应高度且头部改单行不折行稳态布局。

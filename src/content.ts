@@ -522,11 +522,40 @@ function install() {
     }
   };
   let queued = false;
-  const observer = new MutationObserver(() => {
+  const isOwnMutation = (m: MutationRecord) => {
+    const t = m.target as HTMLElement | null;
+    if (
+      t instanceof Element &&
+      (t.classList.contains("nai-assistant-blocks-host") ||
+        t.closest(".nai-assistant-blocks-host"))
+    )
+      return true;
+    if (m.type === "attributes" && m.attributeName === "data-nai-raw-masked")
+      return true;
+    if (m.type === "childList") {
+      const nodes = [
+        ...Array.from(m.addedNodes),
+        ...Array.from(m.removedNodes),
+      ];
+      if (
+        nodes.length > 0 &&
+        nodes.every(
+          (n) =>
+            n instanceof Element &&
+            (n.classList.contains("nai-assistant-blocks-host") ||
+              n.id === "nai-assistant-raw-mask-style"),
+        )
+      )
+        return true;
+    }
+    return false;
+  };
+  const observer = new MutationObserver((mutations) => {
     if (!chrome.runtime?.id) {
       observer.disconnect();
       return;
     }
+    if (mutations.every(isOwnMutation)) return;
     if (queued || !isImagePage(location.pathname)) return;
     queued = true;
     setTimeout(() => {

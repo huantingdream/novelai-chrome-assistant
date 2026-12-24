@@ -375,14 +375,25 @@ export function reconcileBlocks(
         result.push(fromLib);
       } else {
         const unwrapped = unwrapWeight(line);
-        result.push({
-          id: crypto.randomUUID(),
-          kind: "custom",
-          label: "自由词",
-          sourceText: unwrapped.text,
-          weight: unwrapped.weight,
-          muted: false,
-        });
+        const reuseCustom = activeExisting.find(
+          (b) =>
+            b.kind === "custom" &&
+            !usedExisting.has(b.id) &&
+            normKey(b.sourceText) === normKey(unwrapped.text),
+        );
+        if (reuseCustom) {
+          usedExisting.add(reuseCustom.id);
+          result.push({ ...reuseCustom, weight: unwrapped.weight });
+        } else {
+          result.push({
+            id: crypto.randomUUID(),
+            kind: "custom",
+            label: "自由词",
+            sourceText: unwrapped.text,
+            weight: unwrapped.weight,
+            muted: false,
+          });
+        }
       }
     }
     i++;

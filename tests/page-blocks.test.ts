@@ -156,6 +156,21 @@ test("reconcileBlocks auto-recognizes weighted library snippets, preserves user 
   assert.equal(next[2].sourceText, "my custom forest");
   assert.equal(next[3].label, "银发");
   assert.equal(next[3].kind, "snippet");
+
+  // Re-reconciling unchanged or lightly edited text reuses custom block IDs & notes (no UUID churn)
+  const annotated = updateBlockMeta(next, next[2].id, {
+    label: "背景",
+    note: "森林氛围",
+  });
+  const stable = reconcileBlocks(
+    live + ",\nextra moon",
+    annotated,
+    lib,
+    "positive",
+  );
+  assert.equal(stable[2].id, annotated[2].id);
+  assert.equal(stable[2].label, "背景");
+  assert.equal(stable[2].note, "森林氛围");
 });
 
 test("replacementCandidates prioritizes same subgroup, then same category, excluding current snippet", () => {

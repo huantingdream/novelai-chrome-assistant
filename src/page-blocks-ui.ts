@@ -31,21 +31,22 @@ const HOST_ATTR = "data-nai-blocks-slot";
 const MASK_ATTR = "data-nai-raw-masked";
 const MASK_STYLE_ID = "nai-assistant-raw-mask-style";
 
+// Move masked native ProseMirror off-screen via position:fixed while keeping real
+// non-zero box dimensions so ProseMirror & execCommand work cleanly with zero layout shift.
 const MASK_CSS = `
 [${MASK_ATTR}="1"] {
-  height: 1px !important;
-  min-height: 1px !important;
-  max-height: 1px !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  border: 0 !important;
+  position: fixed !important;
+  left: -10000px !important;
+  top: 0 !important;
+  width: 360px !important;
+  height: 80px !important;
   opacity: 0 !important;
-  overflow: hidden !important;
   pointer-events: none !important;
+  margin: 0 !important;
+  overflow: hidden !important;
 }
 `;
 
-// Crisp Lucide-style inline SVG icons (14px stroke 1.75) for refined native feel
 const SVG_ATTRS =
   'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"';
 const ICONS = {
@@ -58,8 +59,6 @@ const ICONS = {
   plus: `<svg ${SVG_ATTRS}><path d="M12 5v14"/><path d="M5 12h14"/></svg>`,
   x: `<svg ${SVG_ATTRS}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`,
   undo: `<svg ${SVG_ATTRS}><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
-  code: `<svg ${SVG_ATTRS}><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
-  layers: `<svg ${SVG_ATTRS}><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
   note: `<svg ${SVG_ATTRS}><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`,
   bookmark: `<svg ${SVG_ATTRS}><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`,
 };
@@ -68,73 +67,96 @@ const SHADOW_CSS = `
 :host {
   all: initial;
   display: block;
-  margin: 0 0 8px 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
-  font-size: 12.5px;
-  line-height: 1.45;
-  color: #f1f0e8;
+  width: 100%;
+  margin: 0 0 10px 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Segoe UI", system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: #f3f2ec;
   -webkit-font-smoothing: antialiased;
 }
 *, *::before, *::after {
   box-sizing: border-box;
 }
 svg {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   display: block;
   flex: none;
 }
+
+/* Custom sleek dark scrollbar everywhere inside shadow DOM */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(245, 243, 194, 0.16);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 243, 194, 0.34);
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(245, 243, 194, 0.18) transparent;
+}
+
 .shell {
-  background: rgba(16, 19, 36, 0.88);
+  background: linear-gradient(180deg, rgba(24, 28, 52, 0.94) 0%, rgba(17, 20, 39, 0.96) 100%);
   border: 1px solid rgba(245, 243, 194, 0.14);
-  border-radius: 12px;
-  padding: 8px 9px 9px;
-  box-shadow: 0 6px 24px rgba(5, 7, 18, 0.34);
-  backdrop-filter: blur(8px);
+  border-radius: 14px;
+  padding: 10px 11px 11px;
+  box-shadow:
+    0 10px 28px rgba(4, 6, 18, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 .shell.raw-ribbon {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 10px;
-  border-radius: 9px;
-  background: rgba(20, 24, 46, 0.85);
-  border-color: rgba(245, 243, 194, 0.12);
+  padding: 6px 10px;
+  border-radius: 11px;
+  background: rgba(22, 26, 49, 0.9);
+  border-color: rgba(245, 243, 194, 0.13);
   box-shadow: none;
 }
+
 .topbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 7px;
-  padding: 0 2px 6px;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 0 2px 8px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.065);
 }
 .title {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #f5f3c2;
   white-space: nowrap;
 }
 .title svg {
-  width: 13px;
-  height: 13px;
-  color: #f5f3c2;
+  width: 14px;
+  height: 14px;
 }
 .badge {
-  background: rgba(245, 243, 194, 0.12);
-  color: rgba(245, 243, 194, 0.92);
-  padding: 0 6px;
+  background: rgba(245, 243, 194, 0.13);
+  color: #f5f3c2;
+  padding: 1px 7px;
   border-radius: 999px;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .sync-pill {
-  font-size: 10.5px;
+  font-size: 11px;
   color: rgba(137, 217, 164, 0.85);
   display: inline-flex;
   align-items: center;
@@ -154,38 +176,70 @@ svg {
   flex: 1;
   min-width: 4px;
 }
+
+/* Segmented Mode Switcher */
+.seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(9, 11, 24, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 2px;
+}
+.seg button {
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #9ba1c2;
+  border: 0;
+  background: transparent;
+}
+.seg button:hover:not(:disabled) {
+  color: #f3f2ec;
+  background: rgba(255, 255, 255, 0.06);
+}
+.seg button.on {
+  background: rgba(245, 243, 194, 0.16);
+  color: #f5f3c2;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 button {
   font: inherit;
   cursor: pointer;
   border: 1px solid transparent;
   background: transparent;
   color: #b7bad4;
-  border-radius: 7px;
-  padding: 3px 7px;
-  font-size: 11px;
+  border-radius: 8px;
+  padding: 4px 9px;
+  font-size: 12px;
   line-height: 1.3;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   white-space: nowrap;
   transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
 }
 button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.08);
-  color: #f5f4ee;
+  color: #ffffff;
 }
 button:disabled {
   opacity: 0.3;
   cursor: default;
 }
 button.pill-btn {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: rgba(255, 255, 255, 0.09);
-  color: #d6d8ea;
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #dcdeee;
+  padding: 5px 11px;
 }
 button.pill-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.11);
-  border-color: rgba(245, 243, 194, 0.28);
+  background: rgba(245, 243, 194, 0.12);
+  border-color: rgba(245, 243, 194, 0.32);
   color: #f5f3c2;
 }
 button.accent {
@@ -198,12 +252,12 @@ button.accent:hover:not(:disabled) {
   color: #14172b;
 }
 button.icon-btn {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   justify-content: center;
-  color: #969bb9;
+  color: #9da3c4;
 }
 button.icon-btn:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.1);
@@ -217,259 +271,199 @@ button.icon-btn.active {
   background: rgba(245, 243, 194, 0.15);
   color: #f5f3c2;
 }
+
+/* Scrollable block stack with sleek custom scrollbar */
 .blocks {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 9px;
+  max-height: 460px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
+
+/* Spacious 3-tier block card */
 .block {
   position: relative;
-  border-radius: 10px;
-  background: rgba(28, 33, 60, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  padding: 7px 9px 7px 10px;
+  border-radius: 12px;
+  background: rgba(31, 37, 66, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 10px 12px 9px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   transition:
-    background 0.14s ease,
-    border-color 0.14s ease,
-    box-shadow 0.14s ease,
-    opacity 0.14s ease;
+    background 0.15s ease,
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    opacity 0.15s ease;
 }
 .block:hover {
-  background: rgba(32, 38, 68, 0.82);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(36, 43, 76, 0.88);
+  border-color: rgba(255, 255, 255, 0.13);
 }
 .block:focus-within {
-  background: rgba(26, 31, 58, 0.95);
-  border-color: rgba(245, 243, 194, 0.34);
-  box-shadow: 0 0 0 1px rgba(245, 243, 194, 0.1);
+  background: rgba(29, 35, 64, 0.98);
+  border-color: rgba(245, 243, 194, 0.38);
+  box-shadow:
+    0 0 0 1px rgba(245, 243, 194, 0.12),
+    0 4px 16px rgba(4, 6, 18, 0.25);
 }
 .block.muted {
-  opacity: 0.46;
-  background: rgba(22, 26, 48, 0.45);
+  opacity: 0.48;
+  background: rgba(22, 26, 48, 0.48);
   border-style: dashed;
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.13);
 }
 .block.dragging {
   opacity: 0.35;
 }
 .block.drag-over {
-  box-shadow: 0 -2px 0 0 #f5f3c2;
+  box-shadow: 0 -2.5px 0 0 #f5f3c2;
 }
+
+/* Tier 1: Clean identity header (never crowded) */
 .blk-head {
   display: flex;
   align-items: center;
   flex-wrap: nowrap;
-  gap: 5px;
-  min-height: 22px;
+  gap: 7px;
+  margin-bottom: 6px;
 }
 .drag-handle {
   cursor: grab;
-  color: rgba(154, 160, 194, 0.45);
+  color: rgba(154, 160, 194, 0.42);
   display: inline-flex;
   align-items: center;
-  padding: 2px 1px;
+  padding: 2px 0;
   margin-left: -3px;
   flex: none;
   transition: color 0.12s ease;
 }
 .block:hover .drag-handle {
-  color: rgba(245, 243, 194, 0.72);
+  color: rgba(245, 243, 194, 0.78);
 }
 .drag-handle:active {
   cursor: grabbing;
 }
 .kind-dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   flex: none;
   background: #8ab4f8;
-  box-shadow: 0 0 0 2.5px rgba(138, 180, 248, 0.16);
+  box-shadow: 0 0 0 3px rgba(138, 180, 248, 0.16);
 }
 .kind-preset .kind-dot {
   background: #89d9a4;
-  box-shadow: 0 0 0 2.5px rgba(137, 217, 164, 0.16);
+  box-shadow: 0 0 0 3px rgba(137, 217, 164, 0.16);
 }
 .kind-custom .kind-dot {
-  background: #9aa0be;
-  box-shadow: 0 0 0 2.5px rgba(154, 160, 190, 0.14);
+  background: #a4aac8;
+  box-shadow: 0 0 0 3px rgba(164, 170, 200, 0.14);
 }
 .slot-negative.kind-snippet .kind-dot {
   background: #f28b92;
-  box-shadow: 0 0 0 2.5px rgba(242, 139, 146, 0.18);
+  box-shadow: 0 0 0 3px rgba(242, 139, 146, 0.18);
 }
 .slot-character.kind-snippet .kind-dot {
   background: #ceb3ff;
-  box-shadow: 0 0 0 2.5px rgba(206, 179, 255, 0.18);
+  box-shadow: 0 0 0 3px rgba(206, 179, 255, 0.18);
 }
 .slot-characterNegative.kind-snippet .kind-dot {
   background: #f7c96d;
-  box-shadow: 0 0 0 2.5px rgba(247, 201, 109, 0.18);
+  box-shadow: 0 0 0 3px rgba(247, 201, 109, 0.18);
 }
 .blk-title {
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 5px;
-  color: #f4f2e6;
+  border-radius: 6px;
+  color: #f8f7f2;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  padding: 1px 4px;
-  width: 112px;
-  min-width: 52px;
-  flex: 0 1 auto;
+  padding: 2px 5px;
+  flex: 1;
+  min-width: 48px;
   outline: none;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .blk-title:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.055);
 }
 .blk-title:focus {
   background: rgba(11, 14, 28, 0.85);
-  border-color: rgba(245, 243, 194, 0.42);
+  border-color: rgba(245, 243, 194, 0.45);
   color: #f5f3c2;
 }
 .blk-cat {
-  font-size: 10px;
-  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(138, 180, 248, 0.12);
-  color: #b7d2fc;
+  background: rgba(138, 180, 248, 0.13);
+  color: #bdd6fd;
   white-space: nowrap;
   flex: none;
 }
 .kind-preset .blk-cat {
-  background: rgba(137, 217, 164, 0.12);
-  color: #9fe3b7;
+  background: rgba(137, 217, 164, 0.13);
+  color: #a4e5bb;
 }
 .slot-negative .blk-cat {
-  background: rgba(242, 139, 146, 0.14);
-  color: #f6b0b6;
+  background: rgba(242, 139, 146, 0.15);
+  color: #f7b4ba;
 }
 .slot-character .blk-cat {
-  background: rgba(206, 179, 255, 0.14);
-  color: #dfd0ff;
+  background: rgba(206, 179, 255, 0.15);
+  color: #e3d5ff;
 }
 .slot-characterNegative .blk-cat {
-  background: rgba(247, 201, 109, 0.14);
-  color: #f8dda1;
+  background: rgba(247, 201, 109, 0.15);
+  color: #f9dfa7;
 }
 .muted-tag {
-  font-size: 10px;
-  padding: 1px 5px;
+  font-size: 10.5px;
+  padding: 1px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #9da3bf;
+  background: rgba(255, 255, 255, 0.09);
+  color: #a9afd0;
   white-space: nowrap;
   flex: none;
 }
-.blk-tools {
+.blk-head-actions {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex: none;
-  opacity: 0.45;
+  opacity: 0.55;
   transition: opacity 0.14s ease;
 }
-.block:hover .blk-tools,
-.block:focus-within .blk-tools,
-.block.muted .blk-tools,
-.block.has-weight .blk-tools {
+.block:hover .blk-head-actions,
+.block:focus-within .blk-head-actions,
+.block.muted .blk-head-actions {
   opacity: 1;
 }
-.weight-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  border-radius: 6px;
-  padding: 0 1px;
-}
-.weight-box .icon-btn {
-  width: 18px;
-  height: 18px;
-}
-.weight-box .icon-btn svg {
-  width: 11px;
-  height: 11px;
-}
-.weight-val {
-  border: 0;
-  background: transparent;
-  padding: 1px 4px;
-  font-size: 10.5px;
-  color: #969bb9;
-  border-radius: 5px;
-  font-variant-numeric: tabular-nums;
-}
-.weight-val.weighted {
-  color: #151830;
-  background: #f5f3c2;
-  font-weight: 700;
-}
-.blk-note-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 0 3px 16px;
-  min-height: 19px;
-  opacity: 0.92;
-}
-.blk-note-row.empty-note {
-  opacity: 0.42;
-  transition: opacity 0.14s ease;
-}
-.block:hover .blk-note-row.empty-note,
-.block:focus-within .blk-note-row.empty-note {
-  opacity: 0.88;
-}
-.blk-note-row svg {
-  width: 11px;
-  height: 11px;
-  color: #8489aa;
-}
-.blk-note {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid transparent;
-  border-radius: 0;
-  color: #b9bdd8;
-  font: inherit;
-  font-size: 11px;
-  font-style: italic;
-  padding: 0 2px 1px;
-  outline: none;
-}
-.blk-note::placeholder {
-  color: rgba(154, 160, 194, 0.52);
-  font-style: normal;
-}
-.blk-note:focus {
-  color: #f1f0e8;
-  font-style: normal;
-  border-bottom-color: rgba(245, 243, 194, 0.45);
-}
+
+/* Tier 2: Spacious, super-readable prompt text */
 .blk-text {
   width: 100%;
   display: block;
   background: transparent;
-  color: #e9e8e0;
+  color: #f0efe8;
   border: 0;
-  border-radius: 6px;
-  padding: 3px 4px 2px 16px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-  line-height: 1.5;
+  border-radius: 7px;
+  padding: 4px 4px 5px 19px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 13.5px;
+  line-height: 1.62;
+  letter-spacing: 0.01em;
   resize: none;
-  overflow: hidden;
+  overflow-y: auto;
   outline: none;
-  min-height: 26px;
+  min-height: 30px;
 }
 .blk-text::placeholder {
-  color: rgba(154, 160, 194, 0.42);
-  font-family: inherit;
+  color: rgba(164, 170, 200, 0.42);
 }
 .blk-text:focus {
   color: #ffffff;
@@ -478,66 +472,160 @@ button.icon-btn.active {
   text-decoration: line-through;
   color: #8f93b0;
 }
+
+/* Tier 3: Calm meta footer (wide note input + compact weight stepper) */
+.blk-meta-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 5px;
+  padding: 5px 0 0 19px;
+  border-top: 1px solid rgba(255, 255, 255, 0.055);
+}
+.blk-note-wrap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 0.92;
+}
+.blk-note-wrap.empty-note {
+  opacity: 0.45;
+  transition: opacity 0.14s ease;
+}
+.block:hover .blk-note-wrap.empty-note,
+.block:focus-within .blk-note-wrap.empty-note {
+  opacity: 0.88;
+}
+.blk-note-wrap svg {
+  width: 12px;
+  height: 12px;
+  color: #8e94b8;
+}
+.blk-note {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: #b4b9d8;
+  font: inherit;
+  font-size: 12px;
+  padding: 1px 2px;
+  outline: none;
+}
+.blk-note::placeholder {
+  color: rgba(154, 160, 194, 0.56);
+}
+.blk-note:focus {
+  color: #f3f2ec;
+}
+
+.weight-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 1px 2px;
+  border-radius: 8px;
+  background: rgba(11, 14, 28, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  flex: none;
+  opacity: 0.55;
+  transition: opacity 0.14s ease, border-color 0.14s ease;
+}
+.block:hover .weight-box,
+.block:focus-within .weight-box,
+.block.has-weight .weight-box {
+  opacity: 1;
+}
+.block.has-weight .weight-box {
+  border-color: rgba(245, 243, 194, 0.3);
+}
+.weight-box .icon-btn {
+  width: 20px;
+  height: 20px;
+}
+.weight-box .icon-btn svg {
+  width: 12px;
+  height: 12px;
+}
+.weight-val {
+  border: 0;
+  background: transparent;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: #9da3c4;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.weight-val.weighted {
+  color: #14172b;
+  background: #f5f3c2;
+  font-weight: 700;
+}
+
 .swap-drawer {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
-  margin: 6px 0 0 16px;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  gap: 5px;
+  margin: 7px 0 0 19px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.09);
 }
 .swap-label {
-  font-size: 10.5px;
-  color: #8d93b2;
+  font-size: 11px;
+  color: #969cb9;
   margin-right: 2px;
 }
 .swap-pill {
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 11.5px;
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: #dde3f8;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #e2e6f9;
 }
 .swap-pill:hover:not(:disabled) {
-  background: rgba(245, 243, 194, 0.14);
+  background: rgba(245, 243, 194, 0.15);
   border-color: rgba(245, 243, 194, 0.45);
   color: #f5f3c2;
 }
+
 .save-inline {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin: 6px 0 0 16px;
-  padding-top: 6px;
+  gap: 6px;
+  margin: 7px 0 0 19px;
+  padding-top: 7px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 .save-input {
   flex: 1;
-  min-width: 96px;
+  min-width: 100px;
   background: rgba(11, 14, 28, 0.85);
-  color: #f1f0e8;
+  color: #f3f2ec;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 6px;
-  padding: 3px 7px;
+  border-radius: 7px;
+  padding: 4px 8px;
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   outline: none;
 }
 .save-input:focus {
   border-color: rgba(245, 243, 194, 0.55);
 }
+
 .foot {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 7px;
+  margin-top: 10px;
   padding: 0 2px;
 }
 .foot-hint {
-  font-size: 10.5px;
-  color: rgba(154, 160, 194, 0.6);
+  font-size: 11px;
+  color: rgba(164, 170, 200, 0.62);
   margin-left: auto;
   white-space: nowrap;
   overflow: hidden;
@@ -565,6 +653,7 @@ interface SlotState {
   imported: boolean;
   dirty: boolean;
   lastRenderSig: string;
+  lastKnownRawText: string;
   host?: HTMLDivElement;
   shadow?: ShadowRoot;
   maskedAnchor?: HTMLElement;
@@ -581,7 +670,7 @@ function ensureMaskStyle() {
 function autoSizeTextarea(ta: HTMLTextAreaElement) {
   ta.style.height = "auto";
   const h = ta.scrollHeight;
-  if (h > 0) ta.style.height = Math.min(220, Math.max(26, h)) + "px";
+  if (h > 0) ta.style.height = Math.min(240, Math.max(30, h)) + "px";
 }
 
 function renderSignature(state: SlotState, libCount: number): string {
@@ -621,6 +710,7 @@ export class PageBlocksController {
   setLibrary(snippets: LibrarySnippet[]) {
     if (JSON.stringify(snippets) === JSON.stringify(this.library)) return;
     this.library = snippets;
+    for (const s of this.slots.values()) s.lastKnownRawText = "\0";
     this.syncAllFromDom();
   }
 
@@ -660,6 +750,7 @@ export class PageBlocksController {
       const text = composeBlocksText(state.blocks);
       this.suppressUntil = Date.now() + 500;
       writeSlotText(v, text);
+      state.lastKnownRawText = readSlotText(v);
       state.lastRenderSig = renderSignature(state, this.library.length);
       this.updateSyncBadge(state);
     }
@@ -684,6 +775,7 @@ export class PageBlocksController {
         imported: false,
         dirty: false,
         lastRenderSig: "",
+        lastKnownRawText: "\0",
       };
       this.slots.set(key, s);
     }
@@ -707,9 +799,11 @@ export class PageBlocksController {
       target,
     );
     const liveSlot = listVisibleSlots().find((v) => v.key === key);
+    const liveText = liveSlot ? readSlotText(liveSlot) : "";
     state.blocks = liveSlot
-      ? reconcileBlocks(readSlotText(liveSlot), merged, this.library, target)
+      ? reconcileBlocks(liveText, merged, this.library, target)
       : merged;
+    state.lastKnownRawText = liveText;
     state.imported = true;
     state.blockMode = true;
     state.dirty = false;
@@ -727,12 +821,23 @@ export class PageBlocksController {
         this.unmaskSlot(st);
         if (st.host?.isConnected) st.host.remove();
         st.lastRenderSig = "";
+        st.lastKnownRawText = "\0";
       }
     }
     for (const v of visible) {
       const state = this.getOrCreateSlot(v.key);
       if (this.isEditingInsideSlot(state) || state.dirty) continue;
       const liveText = readSlotText(v);
+      // Fast bail-out: if underlying editor text hasn't changed and our host is still attached,
+      // do zero reconciliation and zero DOM work -> guaranteed 0 idle jitter!
+      if (
+        liveText === state.lastKnownRawText &&
+        (!this.shouldShow(state) || state.host?.isConnected)
+      ) {
+        if (this.shouldShow(state) && state.blockMode) this.maskSlot(v, state);
+        continue;
+      }
+      state.lastKnownRawText = liveText;
       const next = reconcileBlocks(
         liveText,
         state.blocks,
@@ -777,10 +882,7 @@ export class PageBlocksController {
       state.host = host;
       state.shadow = shadow;
     }
-    if (
-      !state.host.isConnected ||
-      state.host.nextElementSibling !== slot.anchor
-    ) {
+    if (!state.host.isConnected) {
       parent.insertBefore(state.host, slot.anchor);
     }
     return state.shadow!;
@@ -810,6 +912,7 @@ export class PageBlocksController {
     const text = composeBlocksText(nextBlocks);
     this.suppressUntil = Date.now() + 500;
     writeSlotText(slot, text);
+    state.lastKnownRawText = readSlotText(slot);
     if (rerender) {
       this.renderSlot(slot, state, true);
     } else {
@@ -874,13 +977,7 @@ export class PageBlocksController {
     }
 
     const sig = renderSignature(state, this.library.length);
-    if (
-      !force &&
-      state.lastRenderSig === sig &&
-      state.host?.isConnected &&
-      state.host.nextElementSibling === slot.anchor
-    ) {
-      // Zero DOM mutations when nothing changed -> eliminates periodic flicker & jitter
+    if (!force && state.lastRenderSig === sig && state.host?.isConnected) {
       if (state.blockMode) this.maskSlot(slot, state);
       else this.unmaskSlot(state);
       return;
@@ -910,13 +1007,17 @@ export class PageBlocksController {
       sp.className = "spacer";
       ribbon.append(sp);
 
+      const seg = document.createElement("div");
+      seg.className = "seg";
       const toBlocksBtn = document.createElement("button");
       toBlocksBtn.type = "button";
-      toBlocksBtn.className = "accent";
-      toBlocksBtn.innerHTML = `${ICONS.layers}<span>切换积木输入框</span>`;
+      toBlocksBtn.textContent = "积木框";
+      toBlocksBtn.setAttribute("aria-label", "切换积木输入框");
       toBlocksBtn.addEventListener("click", () => {
+        const live = readSlotText(slot);
+        state.lastKnownRawText = live;
         state.blocks = reconcileBlocks(
-          readSlotText(slot),
+          live,
           state.blocks,
           this.library,
           target,
@@ -924,7 +1025,12 @@ export class PageBlocksController {
         state.blockMode = true;
         this.renderSlot(slot, state, true);
       });
-      ribbon.append(toBlocksBtn);
+      const rawActiveBtn = document.createElement("button");
+      rawActiveBtn.type = "button";
+      rawActiveBtn.className = "on";
+      rawActiveBtn.textContent = "原版框";
+      seg.append(toBlocksBtn, rawActiveBtn);
+      ribbon.append(seg);
 
       root.append(ribbon);
       return;
@@ -936,7 +1042,7 @@ export class PageBlocksController {
     shell.className = "shell";
     shell.setAttribute("aria-label", slot.title);
 
-    // Slim topbar
+    // Topbar with segmented mode switcher
     const topbar = document.createElement("div");
     topbar.className = "topbar";
 
@@ -972,10 +1078,15 @@ export class PageBlocksController {
       topbar.append(undoBtn);
     }
 
+    const seg = document.createElement("div");
+    seg.className = "seg";
+    const blockActiveBtn = document.createElement("button");
+    blockActiveBtn.type = "button";
+    blockActiveBtn.className = "on";
+    blockActiveBtn.textContent = "积木框";
     const rawBtn = document.createElement("button");
     rawBtn.type = "button";
-    rawBtn.className = "pill-btn";
-    rawBtn.innerHTML = `${ICONS.code}<span>原版框</span>`;
+    rawBtn.textContent = "原版框";
     rawBtn.setAttribute("aria-label", "原版框");
     rawBtn.title = "切回 NovelAI 原生纯文本输入框";
     rawBtn.addEventListener("click", () => {
@@ -983,7 +1094,8 @@ export class PageBlocksController {
       state.blockMode = false;
       this.renderSlot(slot, state, true);
     });
-    topbar.append(rawBtn);
+    seg.append(blockActiveBtn, rawBtn);
+    topbar.append(seg);
     shell.append(topbar);
 
     const list = document.createElement("div");
@@ -1000,7 +1112,7 @@ export class PageBlocksController {
       card.setAttribute("data-block-id", block.id);
       this.attachDragEvents(card, slot, state, block, idx);
 
-      // Single-line stable header (never wraps/jumps while typing)
+      // Tier 1: Spacious identity header (drag + dot + title + tag + 2~3 clean actions)
       const head = document.createElement("div");
       head.className = "blk-head";
 
@@ -1048,13 +1160,134 @@ export class PageBlocksController {
         head.append(mt);
       }
 
-      const hsp = document.createElement("span");
-      hsp.className = "spacer";
-      head.append(hsp);
+      const headActions = document.createElement("div");
+      headActions.className = "blk-head-actions";
 
-      // Progressive-disclosure tools
-      const tools = document.createElement("div");
-      tools.className = "blk-tools";
+      const candidates = replacementCandidates(block, this.library, target);
+      if (candidates.length > 0) {
+        const swapBtn = document.createElement("button");
+        swapBtn.type = "button";
+        swapBtn.className =
+          "icon-btn" + (state.swapOpenId === block.id ? " active" : "");
+        swapBtn.innerHTML = ICONS.swap;
+        swapBtn.setAttribute("aria-label", "替换词块 " + block.label);
+        swapBtn.title = "同组一键替换词块";
+        swapBtn.addEventListener("click", () => {
+          state.swapOpenId = state.swapOpenId === block.id ? null : block.id;
+          this.renderSlot(slot, state, true);
+        });
+        headActions.append(swapBtn);
+      }
+
+      const muteBtn = document.createElement("button");
+      muteBtn.type = "button";
+      muteBtn.className = "icon-btn" + (block.muted ? " active" : "");
+      muteBtn.innerHTML = block.muted ? ICONS.eyeOff : ICONS.eye;
+      muteBtn.setAttribute(
+        "aria-label",
+        (block.muted ? "启用 " : "静音 ") + block.label,
+      );
+      muteBtn.title = block.muted
+        ? "重新启用此块"
+        : "临时静音（暂不发给 AI，保留块内容）";
+      muteBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
+        void this.commitBlocks(
+          slot,
+          state,
+          toggleMuteBlock(state.blocks, block.id),
+        );
+      });
+      headActions.append(muteBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "icon-btn del";
+      delBtn.innerHTML = ICONS.x;
+      delBtn.setAttribute("aria-label", "删除 " + block.label);
+      delBtn.title = "整块删除（可撤销）";
+      delBtn.addEventListener("click", () => {
+        this.flushPendingEdits();
+        void this.commitBlocks(
+          slot,
+          state,
+          removeBlock(state.blocks, block.id),
+        );
+      });
+      headActions.append(delBtn);
+
+      head.append(headActions);
+      card.append(head);
+
+      // Tier 2: Spacious, crystal-clear prompt textarea
+      const ta = document.createElement("textarea");
+      ta.className = "blk-text";
+      ta.rows = 1;
+      ta.value = block.sourceText;
+      ta.placeholder = "在此输入英文提示词…";
+      ta.setAttribute("aria-label", "块内容 " + block.label);
+      ta.addEventListener("input", () => {
+        state.blocks = updateBlockText(state.blocks, block.id, ta.value);
+        state.dirty = true;
+        autoSizeTextarea(ta);
+        this.updateSyncBadge(state);
+      });
+      ta.addEventListener("blur", () => {
+        if (!state.dirty) return;
+        const cleaned = state.blocks.filter(
+          (b) => b.sourceText.trim() || b.muted,
+        );
+        void this.commitBlocks(slot, state, cleaned, true, false);
+      });
+      ta.addEventListener("keydown", (e) => {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          this.flushPendingEdits();
+        }
+      });
+      card.append(ta);
+      textareas.push(ta);
+
+      // Tier 3: Calm meta footer (wide note input + compact weight stepper + optional save icon)
+      const metaFoot = document.createElement("div");
+      metaFoot.className = "blk-meta-foot";
+
+      const noteWrap = document.createElement("div");
+      noteWrap.className =
+        "blk-note-wrap" + (block.note?.trim() ? "" : " empty-note");
+      noteWrap.innerHTML = ICONS.note;
+      const noteInput = document.createElement("input");
+      noteInput.type = "text";
+      noteInput.className = "blk-note";
+      noteInput.value = block.note ?? "";
+      noteInput.placeholder = "写点备注或注释（仅本地展示）…";
+      noteInput.setAttribute("aria-label", "块注释 " + block.label);
+      noteInput.addEventListener("input", () => {
+        state.blocks = updateBlockMeta(state.blocks, block.id, {
+          note: noteInput.value,
+        });
+        noteWrap.className =
+          "blk-note-wrap" + (noteInput.value.trim() ? "" : " empty-note");
+        state.lastRenderSig = renderSignature(state, this.library.length);
+      });
+      noteWrap.append(noteInput);
+      metaFoot.append(noteWrap);
+
+      if (block.kind === "custom") {
+        const saveIconBtn = document.createElement("button");
+        saveIconBtn.type = "button";
+        saveIconBtn.className =
+          "icon-btn" + (state.savingSnippetFor === block.id ? " active" : "");
+        saveIconBtn.innerHTML = ICONS.bookmark;
+        saveIconBtn.setAttribute("aria-label", "存为词块 " + block.label);
+        saveIconBtn.title = "存进词块库";
+        saveIconBtn.addEventListener("click", () => {
+          state.savingSnippetFor =
+            state.savingSnippetFor === block.id ? null : block.id;
+          this.renderSlot(slot, state, true);
+        });
+        metaFoot.append(saveIconBtn);
+      }
 
       const wBox = document.createElement("span");
       wBox.className = "weight-box";
@@ -1100,131 +1333,9 @@ export class PageBlocksController {
         );
       });
       wBox.append(wMinus, wVal, wPlus);
-      tools.append(wBox);
+      metaFoot.append(wBox);
 
-      const candidates = replacementCandidates(block, this.library, target);
-      if (candidates.length > 0) {
-        const swapBtn = document.createElement("button");
-        swapBtn.type = "button";
-        swapBtn.className =
-          "icon-btn" + (state.swapOpenId === block.id ? " active" : "");
-        swapBtn.innerHTML = ICONS.swap;
-        swapBtn.setAttribute("aria-label", "替换词块 " + block.label);
-        swapBtn.title = "同组一键替换词块";
-        swapBtn.addEventListener("click", () => {
-          state.swapOpenId = state.swapOpenId === block.id ? null : block.id;
-          this.renderSlot(slot, state, true);
-        });
-        tools.append(swapBtn);
-      }
-
-      if (block.kind === "custom") {
-        const saveIconBtn = document.createElement("button");
-        saveIconBtn.type = "button";
-        saveIconBtn.className =
-          "icon-btn" + (state.savingSnippetFor === block.id ? " active" : "");
-        saveIconBtn.innerHTML = ICONS.bookmark;
-        saveIconBtn.setAttribute("aria-label", "存为词块 " + block.label);
-        saveIconBtn.title = "将此自由块存进词块库";
-        saveIconBtn.addEventListener("click", () => {
-          state.savingSnippetFor =
-            state.savingSnippetFor === block.id ? null : block.id;
-          this.renderSlot(slot, state, true);
-        });
-        tools.append(saveIconBtn);
-      }
-
-      const muteBtn = document.createElement("button");
-      muteBtn.type = "button";
-      muteBtn.className = "icon-btn" + (block.muted ? " active" : "");
-      muteBtn.innerHTML = block.muted ? ICONS.eyeOff : ICONS.eye;
-      muteBtn.setAttribute(
-        "aria-label",
-        (block.muted ? "启用 " : "静音 ") + block.label,
-      );
-      muteBtn.title = block.muted
-        ? "重新启用此块"
-        : "临时静音（暂不发给 AI，保留块内容）";
-      muteBtn.addEventListener("click", () => {
-        this.flushPendingEdits();
-        void this.commitBlocks(
-          slot,
-          state,
-          toggleMuteBlock(state.blocks, block.id),
-        );
-      });
-      tools.append(muteBtn);
-
-      const delBtn = document.createElement("button");
-      delBtn.type = "button";
-      delBtn.className = "icon-btn del";
-      delBtn.innerHTML = ICONS.x;
-      delBtn.setAttribute("aria-label", "删除 " + block.label);
-      delBtn.title = "整块删除（可撤销）";
-      delBtn.addEventListener("click", () => {
-        this.flushPendingEdits();
-        void this.commitBlocks(
-          slot,
-          state,
-          removeBlock(state.blocks, block.id),
-        );
-      });
-      tools.append(delBtn);
-
-      head.append(tools);
-      card.append(head);
-
-      // Subtle inline note row (local-only annotation, never sent to AI)
-      const noteRow = document.createElement("div");
-      noteRow.className =
-        "blk-note-row" + (block.note?.trim() ? "" : " empty-note");
-      noteRow.innerHTML = ICONS.note;
-      const noteInput = document.createElement("input");
-      noteInput.type = "text";
-      noteInput.className = "blk-note";
-      noteInput.value = block.note ?? "";
-      noteInput.placeholder = "添加注释…";
-      noteInput.setAttribute("aria-label", "块注释 " + block.label);
-      noteInput.title = "仅本地备注说明，绝不会写入发给 NovelAI 的提示词";
-      noteInput.addEventListener("input", () => {
-        state.blocks = updateBlockMeta(state.blocks, block.id, {
-          note: noteInput.value,
-        });
-        noteRow.className =
-          "blk-note-row" + (noteInput.value.trim() ? "" : " empty-note");
-        state.lastRenderSig = renderSignature(state, this.library.length);
-      });
-      noteRow.append(noteInput);
-      card.append(noteRow);
-
-      // Seamless borderless prompt textarea inside the card
-      const ta = document.createElement("textarea");
-      ta.className = "blk-text";
-      ta.rows = 1;
-      ta.value = block.sourceText;
-      ta.placeholder = "输入此块的英文提示词…";
-      ta.setAttribute("aria-label", "块内容 " + block.label);
-      ta.addEventListener("input", () => {
-        state.blocks = updateBlockText(state.blocks, block.id, ta.value);
-        state.dirty = true;
-        autoSizeTextarea(ta);
-        this.updateSyncBadge(state);
-      });
-      ta.addEventListener("blur", () => {
-        if (!state.dirty) return;
-        const cleaned = state.blocks.filter(
-          (b) => b.sourceText.trim() || b.muted,
-        );
-        void this.commitBlocks(slot, state, cleaned, true, false);
-      });
-      ta.addEventListener("keydown", (e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          this.flushPendingEdits();
-        }
-      });
-      card.append(ta);
-      textareas.push(ta);
+      card.append(metaFoot);
 
       if (state.swapOpenId === block.id && candidates.length > 0) {
         const drawer = document.createElement("div");
