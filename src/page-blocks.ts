@@ -222,7 +222,10 @@ export function buildSnippetSpecs(
 
 function normKey(s: string): string {
   return normalizePromptLines(cleanFragment(s))
-    .replace(/\s+/g, " ")
+    .split("\n")
+    .map((line) => cleanFragment(line).replace(/\s+/g, " "))
+    .filter(Boolean)
+    .join("\n")
     .toLowerCase();
 }
 
@@ -323,16 +326,22 @@ export function reconcileBlocks(
   let i = 0;
   while (i < lines.length) {
     let matchedMulti = false;
-    // Try matching multi-line existing blocks first
+    // Try matching multi-line existing blocks first (both raw and weighted forms)
     for (const b of activeExisting) {
       if (usedExisting.has(b.id)) continue;
-      const bLines = splitInputChunks(renderBlockText(b));
-      if (bLines.length > 1 && i + bLines.length <= lines.length) {
-        const slice = lines.slice(i, i + bLines.length).join(",\n");
-        if (normKey(slice) === normKey(bLines.join(",\n"))) {
+      const renderedLines = splitInputChunks(renderBlockText(b));
+      const rawLines = splitInputChunks(b.sourceText);
+      const count = Math.max(renderedLines.length, rawLines.length);
+      if (count > 1 && i + count <= lines.length) {
+        const sliceJoined = lines.slice(i, i + count).join("\n");
+        const unwrappedSlice = unwrapWeight(sliceJoined);
+        if (
+          normKey(sliceJoined) === normKey(renderBlockText(b)) ||
+          normKey(unwrappedSlice.text) === normKey(b.sourceText)
+        ) {
           usedExisting.add(b.id);
-          result.push(b);
-          i += bLines.length;
+          result.push({ ...b, weight: unwrappedSlice.weight });
+          i += count;
           matchedMulti = true;
           break;
         }
@@ -340,12 +349,16 @@ export function reconcileBlocks(
     }
     if (matchedMulti) continue;
 
-    // Try matching multi-line library snippets
+    // Try matching multi-line library snippets (both raw and weighted forms)
     for (const s of targetLibrary) {
       const sLines = splitInputChunks(s.content);
       if (sLines.length > 1 && i + sLines.length <= lines.length) {
-        const slice = lines.slice(i, i + sLines.length).join(",\n");
-        if (normKey(slice) === normKey(sLines.join(",\n"))) {
+        const sliceJoined = lines.slice(i, i + sLines.length).join("\n");
+        const unwrappedSlice = unwrapWeight(sliceJoined);
+        if (
+          normKey(sliceJoined) === normKey(s.content) ||
+          normKey(unwrappedSlice.text) === normKey(s.content)
+        ) {
           result.push(
             makeBlock({
               kind: "snippet",
@@ -354,7 +367,7 @@ export function reconcileBlocks(
               subgroup: s.subgroup,
               snippetId: s.id,
               sourceText: s.content,
-              weight: 1,
+              weight: unwrappedSlice.weight,
             }),
           );
           i += sLines.length;
@@ -385,14 +398,30 @@ export function reconcileBlocks(
           usedExisting.add(reuseCustom.id);
           result.push({ ...reuseCustom, weight: unwrapped.weight });
         } else {
-          result.push({
-            id: crypto.randomUUID(),
-            kind: "custom",
-            label: "自由词",
-            sourceText: unwrapped.text,
-            weight: unwrapped.weight,
-            muted: false,
-          });
+          // Coalesce consecutive unrecognized custom lines (when unweighted) into a single
+          // freehand block so existing multi-line drafts don't explode into many tiny cards.
+          const prev = result[result.length - 1];
+          if (
+            prev &&
+            prev.kind === "custom" &&
+            !prev.muted &&
+            Math.abs(prev.weight - 1) < 0.001 &&
+            Math.abs(unwrapped.weight - 1) < 0.001 &&
+            !usedExisting.has(prev.id)
+          ) {
+            prev.sourceText = cleanFragment(
+              prev.sourceText + ",\n" + unwrapped.text,
+            );
+          } else {
+            result.push({
+              id: crypto.randomUUID(),
+              kind: "custom",
+              label: "自由词",
+              sourceText: unwrapped.text,
+              weight: unwrapped.weight,
+              muted: false,
+            });
+          }
         }
       }
     }

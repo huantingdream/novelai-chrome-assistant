@@ -1294,6 +1294,14 @@ try {
     // (editable title + private note never sent to AI + inline prompt textarea + mute + weight + delete/undo + raw toggle)
     await panel.getByRole("button", { name: "移出 少女主体" }).click();
     await panel.getByRole("button", { name: "移出 角色负面" }).click();
+    // Inject a stale leftover host (simulating extension reload without page refresh)
+    // and ensure importing cleans it up so strictly ONE host exists for positive.
+    await page.evaluate(() => {
+      const ghost = document.createElement("div");
+      ghost.className = "nai-assistant-blocks-host";
+      ghost.setAttribute("data-nai-blocks-slot", "positive");
+      document.body.prepend(ghost);
+    });
     await panel
       .locator(".assembly-dock")
       .getByRole("button", { name: "覆盖" })
@@ -1303,6 +1311,10 @@ try {
       .filter({ hasText: "已覆盖填入生图页对应栏位" })
       .waitFor();
     await page.bringToFront();
+    assert.equal(
+      await page.locator('[data-nai-blocks-slot="positive"]').count(),
+      1,
+    );
     const blockHost = page.locator('[data-nai-blocks-slot="positive"]');
     await blockHost.waitFor();
     // Native base prompt container is visually masked in unified block mode

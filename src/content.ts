@@ -133,6 +133,7 @@ function install() {
               presetBlocks.positive,
               "replace",
               before?.prompt ?? "",
+              true,
             );
           }
           if (presetBlocks.negative) {
@@ -302,8 +303,13 @@ function install() {
     }
     await set(f.p, f.prefs.policy.model === "ask");
   }
-  setInterval(() => {
-    if (chrome.runtime?.id) void welcome().catch(() => {});
+  const welcomeTimer = setInterval(() => {
+    if (!chrome.runtime?.id) {
+      clearInterval(welcomeTimer);
+      blocks.reset();
+      return;
+    }
+    void welcome().catch(() => {});
   }, 1500);
   // One user gesture, at most one submission; no timers or automatic generations.
   let price: { value?: number; time: number } | undefined;
@@ -553,6 +559,9 @@ function install() {
   const observer = new MutationObserver((mutations) => {
     if (!chrome.runtime?.id) {
       observer.disconnect();
+      clearInterval(pollTimer);
+      clearInterval(welcomeTimer);
+      blocks.reset();
       return;
     }
     if (mutations.every(isOwnMutation)) return;
@@ -568,7 +577,16 @@ function install() {
     childList: true,
     characterData: true,
   });
-  setInterval(update, 4500);
+  const pollTimer = setInterval(() => {
+    if (!chrome.runtime?.id) {
+      clearInterval(pollTimer);
+      clearInterval(welcomeTimer);
+      observer.disconnect();
+      blocks.reset();
+      return;
+    }
+    update();
+  }, 4500);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) void scan(true).catch(() => {});
   });

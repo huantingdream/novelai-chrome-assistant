@@ -1,3 +1,9 @@
+# 1.10.3 验收记录
+
+- **消除重复积木框与误触发**：`src/page-blocks-ui.ts` 新增 `purgeOrphanDom()` 与同槽位唯一宿主约束，免刷新重载扩展后自动清扫旧实例残留的 `.nai-assistant-blocks-host` 与遮罩属性；`src/content.ts` 扩展失活时自动销毁定时器并还原原生框；收紧 `shouldShow` 仅对实际导入或含已知词块的输入框生效，不再误将负面/角色等未导入框变成积木框。
+- **1 个词块严格保持 1 块**：词块导入跳过二次行拆分保留完整多行词块，`src/page-blocks.ts` 规范化多行 `normKey` 支持带权重多行词块整体反认，并将连续未识别的手写多行草稿合并为单个自由词块，避免追加 1 个词块时炸出多块碎片。
+- **自动化验证**：类型检查、75 项单元测试（新增连续自由行合并与带权重多行词块识别断言）及隔离 Chrome 端到端回归（新增残留旧宿主自动清理唯一性断言）全部通过。
+
 # 1.10.2 验收记录
 
 - **彻底消除真实页面静止抖动**：将隐藏原生 ProseMirror 的遮罩改为 `position: fixed; left: -10000px` 保持真实 `360×80` 尺寸脱离文档流，`dom.ts` `shown()` 显式豁免已遮罩节点彻底杜绝隐藏后可见性震荡；`content.ts` `MutationObserver` 忽略自身宿主节点变更，`page-blocks-ui.ts` 增加 `lastKnownRawText` 快速跳过，且 `page-blocks.ts` `reconcileBlocks` 复用自由词块稳定 ID 与标题/注释。

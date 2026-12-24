@@ -171,6 +171,41 @@ test("reconcileBlocks auto-recognizes weighted library snippets, preserves user 
   assert.equal(stable[2].id, annotated[2].id);
   assert.equal(stable[2].label, "背景");
   assert.equal(stable[2].note, "森林氛围");
+
+  // Consecutive unrecognized freehand lines coalesce into a single custom block
+  const multiFree = reconcileBlocks(
+    "draft line 1,\ndraft line 2,\ndraft line 3",
+    [],
+    lib,
+    "positive",
+  );
+  assert.equal(multiFree.length, 1);
+  assert.equal(multiFree[0].kind, "custom");
+  assert.equal(
+    multiFree[0].sourceText,
+    "draft line 1,\ndraft line 2,\ndraft line 3",
+  );
+
+  // Multi-line snippet (even weighted) stays a single recognized block
+  const multiLib: LibrarySnippet[] = [
+    ...lib,
+    {
+      id: "s-multi",
+      name: "组合长词",
+      category: "场景",
+      target: "positive",
+      content: "golden sunset,\nreflection on ocean",
+    },
+  ];
+  const recognizedMulti = reconcileBlocks(
+    "1.2::golden sunset,\nreflection on ocean::",
+    [],
+    multiLib,
+    "positive",
+  );
+  assert.equal(recognizedMulti.length, 1);
+  assert.equal(recognizedMulti[0].label, "组合长词");
+  assert.equal(recognizedMulti[0].weight, 1.2);
 });
 
 test("replacementCandidates prioritizes same subgroup, then same category, excluding current snippet", () => {

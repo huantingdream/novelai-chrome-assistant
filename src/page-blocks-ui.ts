@@ -705,6 +705,30 @@ export class PageBlocksController {
 
   constructor(callbacks: PageBlocksCallbacks) {
     this.callbacks = callbacks;
+    this.purgeOrphanDom();
+  }
+
+  /**
+   * Removes any leftover block hosts or raw-mask attributes left behind by a
+   * previous extension instance after reloading the extension without refreshing the page.
+   */
+  purgeOrphanDom() {
+    const ownedHosts = new Set<Element>();
+    const ownedMasks = new Set<Element>();
+    for (const st of this.slots.values()) {
+      if (st.host) ownedHosts.add(st.host);
+      if (st.maskedAnchor) ownedMasks.add(st.maskedAnchor);
+    }
+    for (const el of Array.from(
+      document.querySelectorAll(".nai-assistant-blocks-host"),
+    )) {
+      if (!ownedHosts.has(el)) el.remove();
+    }
+    for (const el of Array.from(
+      document.querySelectorAll(`[${MASK_ATTR}="1"]`),
+    )) {
+      if (!ownedMasks.has(el)) el.removeAttribute(MASK_ATTR);
+    }
   }
 
   setLibrary(snippets: LibrarySnippet[]) {
@@ -787,7 +811,9 @@ export class PageBlocksController {
     specs: BlockSpec[],
     mode: "append" | "replace",
     previousText: string,
+    reconcileLive = false,
   ) {
+    this.purgeOrphanDom();
     const state = this.getOrCreateSlot(key);
     const target = targetForSlot(key);
     const merged = mergeImportedBlocks(
@@ -800,9 +826,12 @@ export class PageBlocksController {
     );
     const liveSlot = listVisibleSlots().find((v) => v.key === key);
     const liveText = liveSlot ? readSlotText(liveSlot) : "";
-    state.blocks = liveSlot
-      ? reconcileBlocks(liveText, merged, this.library, target)
-      : merged;
+    // Keep exact 1-to-1 imported snippet blocks intact (even multi-line snippets);
+    // only reconcile with live text for partial preset applies that merge with existing draft.
+    state.blocks =
+      reconcileLive && liveSlot
+        ? reconcileBlocks(liveText, merged, this.library, target)
+        : merged;
     state.lastKnownRawText = liveText;
     state.imported = true;
     state.blockMode = true;
@@ -861,14 +890,22 @@ export class PageBlocksController {
 
   private shouldShow(state: SlotState): boolean {
     if (!state.blocks.length) return false;
+    // Only activate the unified block editor on slots the user actually imported into
+    // or slots containing recognized library snippets / muted blocks. Never hijack
+    // unrelated boxes (like Negative or Character boxes) just because they have 2 lines.
     if (state.imported) return true;
-    if (state.blocks.some((b) => b.kind !== "custom" || b.muted)) return true;
-    return state.blocks.length >= 2;
+    return state.blocks.some((b) => b.kind !== "custom" || b.muted);
   }
 
   private ensureHost(slot: VisibleSlot, state: SlotState): ShadowRoot | null {
     const parent = slot.anchor.parentElement;
     if (!parent) return null;
+    // Remove any duplicate or orphaned host for the same slot key
+    for (const dup of Array.from(
+      document.querySelectorAll(`[${HOST_ATTR}="${slot.key}"]`),
+    )) {
+      if (dup !== state.host) dup.remove();
+    }
     if (!state.host) {
       const host = document.createElement("div");
       host.setAttribute(HOST_ATTR, slot.key);
