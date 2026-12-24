@@ -2,6 +2,7 @@ import { deflateSync, inflateSync } from "fflate";
 import { active, all, get, put, user } from "./db.ts";
 import { Pause, Temporary } from "./dav.ts";
 import { syncData } from "./drive-data.ts";
+import { buildAiSyncEnvelope } from "./ai-vault.ts";
 import { pack, type Pack } from "./merge.ts";
 import { receive } from "./sync.ts";
 import { changed } from "./attach.ts";
@@ -207,7 +208,8 @@ export async function syncChrome(manual = false, expected?: string) {
           if (conflicts && u.settings.policy.conflict === "ask")
             throw new Pause("有版本冲突，请到任务页选择");
           message = conflicts ? "已保留冲突版本，请到任务页处理" : "";
-          return syncData(u, [], { config: true, stats: false });
+          const aiSync = await buildAiSyncEnvelope(owner);
+          return syncData(u, [], { config: true, stats: false }, aiSync);
         },
       );
       bytes = result.bytes;

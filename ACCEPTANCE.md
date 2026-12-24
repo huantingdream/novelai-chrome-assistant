@@ -1,3 +1,11 @@
+# 1.13.0 验收记录
+
+- **AI 配置与 API Key 跨设备端到端加密同步**：新增 `src/ai-sync.ts` 并扩展 `src/ai-vault.ts`、`src/merge.ts`、`src/drive-data.ts`、`src/chrome-sync.ts`、`src/drive-sync.ts`、`src/sync.ts`、`src/worker.ts` 与 `src/ai-settings-ui.tsx` / `src/ai-ui.tsx`：
+  - 在「设置 → AI」提供独立同步开关（默认开启，关闭后完整保留本机 AI 配置）与自定义加密口令管理（至少 6 位，支持本机 AES-GCM 记住或会话内存模式，支持忘记口令与忘记旧口令覆盖云端密文）。
+  - 所有 AI 配置、API Key 及删除墓碑先以用户口令经 **PBKDF2-HMAC-SHA256（210,000 次迭代）+ AES-256-GCM（绑定 NovelAI 账号摘要 AAD）** 端到端加密为 `aiSync` 信封，再随已开启的 **Chrome 同步 / Google Drive / WebDAV** 渠道自动同步（云端 JSON 绝不出现任何明文 API Key；内容未变时复用指纹缓存避免周期性无效写入；旧客户端安全忽略未知字段，普通 JSON 导出备份绝不携带 AI 密钥或口令）。
+  - 新设备收到云端加密信封但未输入口令或口令不匹配时，**不会阻塞预设与统计同步**，在「AI 转换」与「设置 → AI」呈现待解锁提示，输入正确口令即按时间戳 LWW（含删除墓碑）自动合并恢复配置与密钥。
+- **自动化验证**：类型检查（`npm run check`）、84 项单元测试（含新增 `tests/ai-sync.test.ts` 覆盖加密密文无明文泄漏、错口令/跨账号 AAD/密文篡改拒绝及 LWW 合并与墓碑传播）及隔离 Chrome 全量 E2E 回归（`TEST_DAV=1`，实测 Chrome 同步加密上传无明文 Key、清空本机模拟新设备收到待解锁态、错误口令拦截、正确口令解锁恢复配置与密钥、关闭开关保留本机配置，以及全部既有 AI 转换/预设/词块/WebDAV 回归）全部通过。真实双机跨电脑云端往返待用户在第二台设备输入同一口令后实测。
+
 # 1.12.1 验收记录
 
 - **修复 OpenAI 新模型 `max_tokens` / `temperature` 400 兼容问题**：`src/ai.ts` 针对 OpenAI GPT-5 / o1 / o3 / o4 系列模型默认改发 `max_completion_tokens`（并预留推理 token 预算，省略不兼容的自定义 `temperature`），同时对任意 OpenAI 兼容端点增加 HTTP 400 参数自动适配重试（遇到 `'max_tokens' is not supported` 自动切为 `max_completion_tokens`，遇到不支持的 `temperature` 自动省略重发，遇到反向下游代理不支持 `max_completion_tokens` 亦可回退 `max_tokens`），并针对推理模型 `finish_reason === "length"` 返回空正文给出明确提示。

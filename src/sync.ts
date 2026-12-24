@@ -9,6 +9,7 @@ import {
   type Pack,
 } from "./merge.ts";
 import { redactSnippet } from "./drive-data.ts";
+import { buildAiSyncEnvelope, receiveAiSyncEnvelope } from "./ai-vault.ts";
 import { alerts, type Entry } from "./usage.ts";
 export async function resolveConflict(
   owner: string,
@@ -46,6 +47,9 @@ export async function receive(
       u.alerts = alerts(u.meter, u.settings);
     });
     for (const v of conflict) await put("conflicts", owner + "/" + v.rev, v);
+    if (remote.aiSync) {
+      await receiveAiSyncEnvelope(owner, remote.aiSync);
+    }
   }
 }
 async function replicate(owner: string) {
@@ -81,6 +85,8 @@ async function replicate(owner: string) {
     data.items = u.items;
     if (u.snippets?.length) data.snippets = u.snippets.map(redactSnippet);
     data.settings = u.settings;
+    const aiSync = await buildAiSyncEnvelope(owner);
+    if (aiSync) data.aiSync = aiSync;
   }
   if (l.stats) data.events = await all<Entry>("events", owner);
   const raw = JSON.stringify(pack.parse(data));

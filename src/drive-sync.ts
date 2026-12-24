@@ -2,6 +2,7 @@ import { active, all, get, put, user } from "./db.ts";
 import { driveLink, useDrive } from "./drive-auth.ts";
 import { Pause, Temporary } from "./dav.ts";
 import { syncData, exchange, type Scope } from "./drive-data.ts";
+import { buildAiSyncEnvelope } from "./ai-vault.ts";
 import { receive } from "./sync.ts";
 import { changed } from "./attach.ts";
 import type { Entry } from "./usage.ts";
@@ -79,7 +80,10 @@ export async function syncDrive(manual = false, expected?: string) {
               throw new Pause("有版本冲突，请到任务页选择");
             const events = cfg.stats ? await all<Entry>("events", owner) : [];
             message = conflicts ? "已保留冲突版本，请到任务页处理" : "";
-            return syncData(u, events, cfg);
+            const aiSync = cfg.config
+              ? await buildAiSyncEnvelope(owner)
+              : undefined;
+            return syncData(u, events, cfg, aiSync);
           },
         );
         message ||= wrote ? "Drive 同步完成" : "Drive 已是最新";

@@ -3153,6 +3153,26 @@ fieldset.app-body:disabled button:not([disabled]) {
   color: var(--danger);
 }
 
+.ai-sync-channels {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--text-sub);
+  line-height: 1.4;
+}
+
+.ai-sync-channels svg {
+  width: 14px;
+  height: 14px;
+  color: var(--primary);
+}
+
 .ai-privacy-note {
   display: flex;
   align-items: flex-start;

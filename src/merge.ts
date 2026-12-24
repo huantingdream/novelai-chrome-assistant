@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { event } from "./usage.ts";
+import { aiSyncEnvelope } from "./ai-sync.ts";
 import {
   prefs,
   preset,
@@ -19,6 +20,7 @@ export const pack = z.object({
   settings: prefs.optional(),
   items: preset.array().max(5000).optional(),
   snippets: snippet.array().max(5000).optional(),
+  aiSync: aiSyncEnvelope.optional(),
 });
 export type Pack = z.infer<typeof pack>;
 export type Version = Prefs | Preset | Snippet;

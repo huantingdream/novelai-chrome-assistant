@@ -4,8 +4,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Eye,
   EyeOff,
+  KeyRound,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -97,8 +100,15 @@ export function AiSettings({
 }) {
   const profiles: AiProfileView[] = state.ai?.profiles ?? [];
   const activeId: string = state.ai?.activeId ?? "";
+  const aiSync = state.ai?.sync ?? {
+    enabled: true,
+    rememberPassphrase: true,
+    hasPassphrase: false,
+    hasPendingRemote: false,
+    status: null,
+  };
   const [editing, setEditing] = useState<FormState | null>(
-    profiles.length === 0 ? emptyForm() : null,
+    profiles.length === 0 && !aiSync.hasPendingRemote ? emptyForm() : null,
   );
   const [showKey, setShowKey] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -108,6 +118,18 @@ export function AiSettings({
     ok: boolean;
     text: string;
   } | null>(null);
+  const [syncPass, setSyncPass] = useState("");
+  const [showSyncPass, setShowSyncPass] = useState(false);
+  const [rememberSyncPass, setRememberSyncPass] = useState(
+    aiSync.rememberPassphrase,
+  );
+  const [forceResetCloud, setForceResetCloud] = useState(false);
+
+  const activeChannels = [
+    state.chromeSync?.enabled ? "Chrome 同步" : "",
+    state.driveSync?.config ? "Google Drive" : "",
+    state.link?.config ? "WebDAV" : "",
+  ].filter(Boolean);
 
   const isLocalForm = (() => {
     if (!editing?.baseUrl.trim()) return false;
@@ -605,11 +627,198 @@ export function AiSettings({
         </section>
       )}
 
+      <section>
+        <div className="section-head">
+          <h3>
+            <Lock style={{ verticalAlign: "-2px", marginRight: 5 }} />
+            AI 配置与密钥跨设备加密同步
+          </h3>
+          <span
+            className={
+              "tag-pill " +
+              (!aiSync.enabled
+                ? ""
+                : aiSync.hasPendingRemote
+                  ? "amber"
+                  : aiSync.hasPassphrase
+                    ? "mint"
+                    : "amber")
+            }
+          >
+            {!aiSync.enabled
+              ? "已关闭"
+              : aiSync.hasPendingRemote
+                ? "待口令解锁"
+                : aiSync.hasPassphrase
+                  ? "已加密开启"
+                  : "待设口令"}
+          </span>
+        </div>
+
+        <label className="row" style={{ marginTop: 6, marginBottom: 8 }}>
+          <input
+            type="checkbox"
+            checked={aiSync.enabled}
+            onChange={(e) => {
+              const enabled = e.target.checked;
+              run(async () =>
+                api<string>("aiSetSync", {
+                  owner: state.owner,
+                  enabled,
+                }),
+              );
+            }}
+          />
+          开启 AI 配置与 API Key 跨设备同步（关闭不删除本机配置）
+        </label>
+
+        {aiSync.enabled && (
+          <>
+            <p style={{ marginBottom: 8 }}>
+              使用你设置的同步口令经 <code>PBKDF2 + AES-256-GCM</code>{" "}
+              端到端加密后，自动跟随已开启的云端渠道同步（云端不存明文 Key）。
+            </p>
+            <div className="ai-sync-channels">
+              <Cloud />
+              <span>
+                {activeChannels.length
+                  ? `当前同步渠道：${activeChannels.join(" · ")}`
+                  : "尚未开启任何云端同步，请到「设置 → 同步」开启 Chrome / Drive / WebDAV"}
+              </span>
+            </div>
+
+            {aiSync.status && (
+              <div
+                className={
+                  "ai-test-banner " +
+                  (aiSync.status.state === "ok" ? "ok" : "err")
+                }
+              >
+                {aiSync.status.state === "ok" ? <Check /> : <KeyRound />}
+                <span>{aiSync.status.message}</span>
+              </div>
+            )}
+
+            <div className="ai-input-group">
+              <label htmlFor="ai-sync-pass">
+                端到端加密同步口令（各设备填写相同口令，至少 6 位）
+              </label>
+              <div className="ai-key-row">
+                <input
+                  id="ai-sync-pass"
+                  type={showSyncPass ? "text" : "password"}
+                  autoComplete="off"
+                  placeholder={
+                    aiSync.hasPendingRemote
+                      ? "输入其他设备设置的同步口令以解锁云端配置"
+                      : aiSync.hasPassphrase
+                        ? "已设置同步口令（输入新口令可更换）"
+                        : "设置同步口令（至少 6 位）"
+                  }
+                  value={syncPass}
+                  onChange={(e) => setSyncPass(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label={showSyncPass ? "隐藏同步口令" : "显示同步口令"}
+                  onClick={() => setShowSyncPass((v) => !v)}
+                >
+                  {showSyncPass ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+            </div>
+
+            <label className="row" style={{ marginTop: 8, marginBottom: 4 }}>
+              <input
+                type="checkbox"
+                checked={rememberSyncPass}
+                onChange={(e) => setRememberSyncPass(e.target.checked)}
+              />
+              在本机记住同步口令（AES-GCM 加密；取消则重启后需重新输入）
+            </label>
+
+            {aiSync.hasPendingRemote && (
+              <label className="row" style={{ marginTop: 4, marginBottom: 4 }}>
+                <input
+                  type="checkbox"
+                  checked={forceResetCloud}
+                  onChange={(e) => setForceResetCloud(e.target.checked)}
+                />
+                忘记旧口令：使用新口令覆盖云端旧 AI 密文
+              </label>
+            )}
+
+            <div className="row wrap" style={{ marginBottom: 0 }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() =>
+                  run(async () => {
+                    const msg = await api<string>("aiSetSync", {
+                      owner: state.owner,
+                      enabled: true,
+                      passphrase: syncPass.trim() || undefined,
+                      rememberPassphrase: rememberSyncPass,
+                      forceReset: forceResetCloud,
+                      syncNow:
+                        state.owner !== "local" && activeChannels.length > 0,
+                    });
+                    setSyncPass("");
+                    setForceResetCloud(false);
+                    return msg;
+                  })
+                }
+              >
+                <KeyRound />
+                {aiSync.hasPendingRemote
+                  ? "解锁并合并"
+                  : aiSync.hasPassphrase
+                    ? "保存口令设置"
+                    : "保存口令并启用"}
+              </button>
+              {aiSync.hasPassphrase && activeChannels.length > 0 && (
+                <button
+                  type="button"
+                  className="tonal"
+                  onClick={() =>
+                    run(async () =>
+                      api<string>("aiSyncNow", { owner: state.owner }),
+                    )
+                  }
+                >
+                  <RefreshCw />
+                  立即同步
+                </button>
+              )}
+              {aiSync.hasPassphrase && (
+                <button
+                  type="button"
+                  className="link"
+                  onClick={() =>
+                    run(async () => {
+                      const msg = await api<string>("aiSetSync", {
+                        owner: state.owner,
+                        clearPassphrase: true,
+                      });
+                      setSyncPass("");
+                      return msg;
+                    })
+                  }
+                >
+                  忘记口令
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </section>
+
       <small className="ai-privacy-note">
         <ShieldCheck />
-        API Key 与 AI 配置仅保存在本机浏览器中（AES-GCM
-        加密或会话内存），不会写入 JSON 备份、Chrome 同步、Google Drive 或
-        WebDAV。
+        本机 API Key 与同步口令均采用 Web Crypto AES-GCM 保护；普通 JSON
+        备份导出绝不包含任何 AI API Key 或同步口令。开启 AI 同步后，云端仅存储
+        PBKDF2 + AES-256-GCM 密文。
       </small>
     </>
   );

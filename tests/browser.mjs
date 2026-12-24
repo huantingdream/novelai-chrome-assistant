@@ -1724,9 +1724,103 @@ try {
       );
     }
 
-    // Clean up test AI profile before WebDAV reload checks
+    // Clean up test AI profile before encrypted sync test
     await send("aiDeleteProfile", { id: afterAiSave.ai.profiles[0].id });
     assert.equal((await state()).ai.profiles.length, 0);
+
+    // E2E-encrypted AI sync across devices (Chrome Sync round-trip: encrypt -> wipe local -> unlock -> restore key)
+    await send("aiSaveProfile", {
+      name: "云端同步 AI",
+      protocol: "openai",
+      baseUrl: "https://api.openai.com/v1",
+      model: "gpt-5-mini",
+      apiKey: "sk-e2e-encrypted-sync-key-888",
+      rememberKey: true,
+      setActive: true,
+    });
+    await send("setChromeSync", { owner: u.owner, enabled: true });
+    await send("aiSetSync", {
+      owner: u.owner,
+      enabled: true,
+      passphrase: "sync-pass-2026",
+      rememberPassphrase: true,
+      syncNow: true,
+    });
+    const rawSyncBucket = await panel.evaluate(() =>
+      chrome.storage.sync.get(null),
+    );
+    assert.ok(
+      !JSON.stringify(rawSyncBucket).includes("sk-e2e-encrypted-sync-key-888"),
+    );
+
+    // Simulate a second device: wipe local AI profiles, secrets, passphrase & envelope cache, keep chrome.storage.sync
+    await panel.evaluate(async (owner) => {
+      const db = await new Promise((resolve) => {
+        const op = indexedDB.open("novelai-studio");
+        op.onsuccess = () => resolve(op.result);
+      });
+      const tx = db.transaction("system", "readwrite");
+      const store = tx.objectStore("system");
+      const keys = await new Promise((resolve) => {
+        const q = store.getAllKeys();
+        q.onsuccess = () => resolve(q.result);
+      });
+      for (const k of keys) {
+        if (String(k).startsWith("ai/")) store.delete(k);
+      }
+      await new Promise((resolve) => (tx.oncomplete = resolve));
+      db.close();
+      await chrome.storage.session.remove("ai-sync-passphrase");
+    }, u.owner);
+    assert.equal((await state()).ai.profiles.length, 0);
+
+    // Sync on "second device" without passphrase: presets sync succeeds, AI enters pending unlock state
+    await send("syncChrome", { owner: u.owner });
+    const lockedState = await state();
+    assert.equal(lockedState.ai.profiles.length, 0);
+    assert.equal(lockedState.ai.sync.hasPendingRemote, true);
+    assert.equal(lockedState.ai.sync.status.state, "need_passphrase");
+
+    // Wrong passphrase rejected cleanly
+    await assert.rejects(() =>
+      send("aiSetSync", {
+        owner: u.owner,
+        enabled: true,
+        passphrase: "wrong-pass-999",
+      }),
+    );
+
+    // Correct passphrase unlocks and restores profile + API key
+    await send("aiSetSync", {
+      owner: u.owner,
+      enabled: true,
+      passphrase: "sync-pass-2026",
+      rememberPassphrase: true,
+    });
+    const unlockedState = await state();
+    assert.equal(unlockedState.ai.profiles.length, 1);
+    assert.equal(unlockedState.ai.profiles[0].name, "云端同步 AI");
+    assert.equal(unlockedState.ai.profiles[0].model, "gpt-5-mini");
+    assert.equal(unlockedState.ai.profiles[0].hasKey, true);
+    assert.equal(unlockedState.ai.sync.hasPendingRemote, false);
+
+    // Independent toggle OFF preserves local profiles
+    await send("aiSetSync", { owner: u.owner, enabled: false });
+    const disabledSyncState = await state();
+    assert.equal(disabledSyncState.ai.sync.enabled, false);
+    assert.equal(disabledSyncState.ai.profiles.length, 1);
+    console.log(
+      "AI E2E-encrypted cross-device sync (PBKDF2+AES-GCM, pending unlock, wrong-pass guard, toggle off) OK",
+    );
+
+    // Clean up AI sync test state & Chrome Sync before WebDAV checks
+    await send("aiDeleteProfile", { id: unlockedState.ai.profiles[0].id });
+    await send("aiSetSync", {
+      owner: u.owner,
+      enabled: true,
+      clearPassphrase: true,
+    });
+    await send("setChromeSync", { owner: u.owner, enabled: false });
 
     if (fixture)
       await verifyDav(

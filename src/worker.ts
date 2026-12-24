@@ -21,6 +21,7 @@ import { snippetTarget } from "./model.ts";
 import { configureLink, linkState } from "./vault.ts";
 import {
   aiState,
+  configureAiSync,
   deleteAiProfile,
   listAiModels,
   runAiConvert,
@@ -103,9 +104,55 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       }
       return value;
     }
-    if (m.op === "aiSaveProfile") return saveAiProfile(m);
-    if (m.op === "aiDeleteProfile") return deleteAiProfile(String(m.id ?? ""));
-    if (m.op === "aiSelectProfile") return selectAiProfile(String(m.id ?? ""));
+    if (m.op === "aiSaveProfile") {
+      const res = await saveAiProfile(m);
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "aiDeleteProfile") {
+      const res = await deleteAiProfile(String(m.id ?? ""));
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "aiSelectProfile") {
+      const res = await selectAiProfile(String(m.id ?? ""));
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "aiSetSync") {
+      const res = await configureAiSync(owner, m);
+      if (m.syncNow && owner !== "local") {
+        const parts: string[] = [];
+        const cMsg = await syncChrome(true, owner);
+        if (cMsg) parts.push(cMsg);
+        const dMsg = await syncDrive(true, owner);
+        if (dMsg) parts.push(dMsg);
+        if (await get("system", owner + "/dav")) {
+          const wMsg = await sync(true);
+          if (wMsg) parts.push(wMsg);
+        }
+        return parts.length
+          ? `${res.message} · ${parts.join(" / ")}`
+          : res.message;
+      }
+      scheduleChromeSync();
+      return res.message;
+    }
+    if (m.op === "aiSyncNow") {
+      if (owner === "local") throw Error("请先在用量页核对 NovelAI 账号");
+      const parts: string[] = [];
+      const cMsg = await syncChrome(true, owner);
+      if (cMsg) parts.push("Chrome: " + cMsg);
+      const dMsg = await syncDrive(true, owner);
+      if (dMsg) parts.push("Drive: " + dMsg);
+      if (await get("system", owner + "/dav")) {
+        const wMsg = await sync(true);
+        if (wMsg) parts.push("WebDAV: " + wMsg);
+      }
+      return parts.length
+        ? parts.join(" · ")
+        : "尚未开启 Chrome / Google Drive / WebDAV 同步，请先在「设置 → 同步」开启至少一项";
+    }
     if (m.op === "aiTest") return testAiConfig(m);
     if (m.op === "aiModels") return listAiModels(m);
     if (m.op === "aiConvert") return runAiConvert(m);
@@ -115,7 +162,7 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
         (await edit(owner, () => {}));
       return {
         ...u,
-        ai: await aiState(),
+        ai: await aiState(owner),
         drive: await driveLink(owner),
         driveConfig: await driveConfigState(),
         ...(await driveSyncState(owner)),

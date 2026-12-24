@@ -1,6 +1,7 @@
 import { DriveClient, validId } from "./drive.ts";
 import { Pause, Temporary } from "./dav.ts";
 import { pack, type Pack } from "./merge.ts";
+import type { AiSyncEnvelope } from "./ai-sync.ts";
 import { snapshot, blank, type Snippet } from "./model.ts";
 import { sanitizeSnippet } from "./snippets.ts";
 import type { User } from "./db.ts";
@@ -19,7 +20,12 @@ export function redactSnippet(s: Snippet): Snippet {
       })
     : sanitizeSnippet(s);
 }
-export function syncData(user: User, entries: Entry[], scope: Scope) {
+export function syncData(
+  user: User,
+  entries: Entry[],
+  scope: Scope,
+  aiSync?: AiSyncEnvelope,
+) {
   const out: Pack = { owner: user.owner, schema: 1 };
   if (scope.config) {
     out.settings = user.settings;
@@ -39,6 +45,7 @@ export function syncData(user: User, entries: Entry[], scope: Scope) {
         : snapshot(p),
     );
     if (user.snippets?.length) out.snippets = user.snippets.map(redactSnippet);
+    if (aiSync) out.aiSync = aiSync;
   }
   if (scope.stats) out.events = entries;
   const raw = JSON.stringify(pack.parse(out));

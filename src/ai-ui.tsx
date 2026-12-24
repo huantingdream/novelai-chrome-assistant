@@ -102,6 +102,7 @@ export function AiPromptWorkbench({
   const { owner } = state;
   const profiles: AiProfileView[] = state.ai?.profiles ?? [];
   const activeId: string = state.ai?.activeId ?? "";
+  const hasPendingRemote = Boolean(state.ai?.sync?.hasPendingRemote);
   const activeProfile = profiles.find((p) => p.id === activeId) ?? profiles[0];
 
   const [mode, setMode] = useState<AiMode>("generate");
@@ -336,15 +337,19 @@ export function AiPromptWorkbench({
         <div className="orb">
           <Sparkles />
         </div>
-        <h3>接入 AI · 自然语言直转提示词</h3>
+        <h3>
+          {hasPendingRemote
+            ? "发现云端已同步的加密 AI 配置"
+            : "接入 AI · 自然语言直转提示词"}
+        </h3>
         <p>
-          支持 DeepSeek、OpenAI、Gemini、Claude、中转站与本地
-          Ollama。用中文描述画面即可自动生成 NovelAI V4 / V4.5 / V5
-          正反向与多角色提示词，也支持读取并改写当前页面草稿。
+          {hasPendingRemote
+            ? "已从你的云端同步中收到加密的 AI 配置与 API Key，前往「设置 → AI」输入同步口令即可一键解锁导入。"
+            : "支持 DeepSeek、OpenAI、Gemini、Claude、中转站与本地 Ollama。用中文描述画面即可自动生成 NovelAI V4 / V4.5 / V5 正反向与多角色提示词，也支持读取并改写当前页面草稿。"}
         </p>
         <button type="button" className="primary" onClick={onOpenSettings}>
           <Settings2 />
-          前往配置 AI 接口
+          {hasPendingRemote ? "前往输入同步口令解锁" : "前往配置 AI 接口"}
         </button>
       </section>
     );
