@@ -172,6 +172,13 @@ function install() {
             m.mode === "replace" ? "replace" : "append";
           const roleIdxInput =
             typeof m.roleIndex === "number" ? m.roleIndex : 0;
+          const incomingRoles = Array.isArray(m.roles)
+            ? (m.roles as {
+                name?: string;
+                prompt?: string;
+                negative?: string;
+              }[])
+            : [];
           const errors = await applyPromptParts({
             positive: typeof m.positive === "string" ? m.positive : "",
             negative: typeof m.negative === "string" ? m.negative : "",
@@ -182,6 +189,7 @@ function install() {
                 : "",
             roleIndex:
               typeof m.roleIndex === "number" ? m.roleIndex : undefined,
+            roles: incomingRoles.length ? incomingRoles : undefined,
             mode,
           });
           if (errors.length) note("未应用：" + errors.join("、"));
@@ -221,42 +229,77 @@ function install() {
               before?.negative ?? "",
             );
           }
-          if (typeof m.character === "string" && m.character.trim()) {
-            const specs = incomingBlocks.character?.length
-              ? incomingBlocks.character
-              : [
-                  {
-                    kind: "snippet" as const,
-                    label: "导入人物词",
-                    sourceText: m.character,
-                  },
-                ];
-            blocks.recordImport(
-              `character:${resolvedRoleIdx}`,
-              specs,
-              mode,
-              before?.roles[resolvedRoleIdx]?.prompt ?? "",
-            );
-          }
-          if (
-            typeof m.characterNegative === "string" &&
-            m.characterNegative.trim()
-          ) {
-            const specs = incomingBlocks.characterNegative?.length
-              ? incomingBlocks.characterNegative
-              : [
-                  {
-                    kind: "snippet" as const,
-                    label: "导入人物负面",
-                    sourceText: m.characterNegative,
-                  },
-                ];
-            blocks.recordImport(
-              `characterNegative:${resolvedRoleIdx}`,
-              specs,
-              mode,
-              before?.roles[resolvedRoleIdx]?.negative ?? "",
-            );
+          if (incomingRoles.length) {
+            for (let i = 0; i < Math.min(incomingRoles.length, 22); i++) {
+              const r = incomingRoles[i];
+              const label = r.name?.trim() || `角色 ${i + 1}`;
+              if (r.prompt?.trim()) {
+                blocks.recordImport(
+                  `character:${i}`,
+                  [
+                    {
+                      kind: "snippet" as const,
+                      label: `AI · ${label}`,
+                      sourceText: r.prompt,
+                    },
+                  ],
+                  mode,
+                  before?.roles[i]?.prompt ?? "",
+                );
+              }
+              if (r.negative?.trim()) {
+                blocks.recordImport(
+                  `characterNegative:${i}`,
+                  [
+                    {
+                      kind: "snippet" as const,
+                      label: `AI 负面 · ${label}`,
+                      sourceText: r.negative,
+                    },
+                  ],
+                  mode,
+                  before?.roles[i]?.negative ?? "",
+                );
+              }
+            }
+          } else {
+            if (typeof m.character === "string" && m.character.trim()) {
+              const specs = incomingBlocks.character?.length
+                ? incomingBlocks.character
+                : [
+                    {
+                      kind: "snippet" as const,
+                      label: "导入人物词",
+                      sourceText: m.character,
+                    },
+                  ];
+              blocks.recordImport(
+                `character:${resolvedRoleIdx}`,
+                specs,
+                mode,
+                before?.roles[resolvedRoleIdx]?.prompt ?? "",
+              );
+            }
+            if (
+              typeof m.characterNegative === "string" &&
+              m.characterNegative.trim()
+            ) {
+              const specs = incomingBlocks.characterNegative?.length
+                ? incomingBlocks.characterNegative
+                : [
+                    {
+                      kind: "snippet" as const,
+                      label: "导入人物负面",
+                      sourceText: m.characterNegative,
+                    },
+                  ];
+              blocks.recordImport(
+                `characterNegative:${resolvedRoleIdx}`,
+                specs,
+                mode,
+                before?.roles[resolvedRoleIdx]?.negative ?? "",
+              );
+            }
           }
           return errors;
         } finally {

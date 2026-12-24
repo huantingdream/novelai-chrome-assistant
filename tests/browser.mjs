@@ -1640,6 +1640,94 @@ try {
     console.log(
       "unconfigured local target skipped cleanly and legacy bogus local job auto-cleaned OK",
     );
+    // AI prompt conversion: settings UI, local encrypted vault isolation, and live loopback generation/refine/undo
+    await panel.bringToFront();
+    await press("预设");
+    await panel.getByRole("button", { name: "AI 转换" }).click();
+    await panel.getByText("接入 AI · 自然语言直转提示词").waitFor();
+    await panel.getByRole("button", { name: "前往配置 AI 接口" }).click();
+    await panel.getByText("AI 提示词助手接口").waitFor();
+
+    // Save a local profile, verify API key is NOT leaked in state or JSON export
+    const aiEndpoint = fixture?.aiUrl || "http://127.0.0.1:11434/v1";
+    await panel.getByLabel("配置名称").fill("测试 AI");
+    await panel.getByLabel("接口地址 (Base URL)").fill(aiEndpoint);
+    await panel.locator("#ai-api-key").fill("sk-local-secret-never-export");
+    await panel.locator("#ai-model-name").fill("mock-nai-v5");
+    if (fixture?.aiUrl) {
+      await panel.getByRole("button", { name: "拉取", exact: true }).click();
+      await panel.getByText(/已拉取 2 个可用模型/).waitFor();
+      await panel.getByRole("button", { name: "测试连接" }).click();
+      await panel.locator(".ai-test-banner.ok").waitFor();
+    }
+    await panel.getByRole("button", { name: "保存配置" }).click();
+    await panel.getByText("AI 配置已保存").waitFor();
+    const afterAiSave = await state();
+    assert.equal(afterAiSave.ai.profiles.length, 1);
+    assert.equal(afterAiSave.ai.profiles[0].hasKey, true);
+    assert.ok(
+      !JSON.stringify(afterAiSave).includes("sk-local-secret-never-export"),
+    );
+    const exportedJson = await send("exportAll", { owner: u.owner });
+    assert.ok(
+      !JSON.stringify(exportedJson).includes("sk-local-secret-never-export"),
+    );
+
+    if (fixture?.aiUrl) {
+      await panel.getByRole("button", { name: "去 AI 转换工作台" }).click();
+      await page.bringToFront();
+      await ensureRawPrompt();
+      await prompt.fill("existing draft tag");
+      await panel.bringToFront();
+
+      await panel
+        .getByLabel(/画面描述/)
+        .fill("雨夜霓虹东京街头，撑透明雨伞的银发少女");
+      await panel.getByLabel("提示词语法").selectOption("nai_v5");
+      await panel.getByRole("button", { name: "AI 转换为提示词" }).click();
+      await panel.getByText("雨夜霓虹涩谷少女（V5 自然语言增强）").waitFor();
+      assert.ok(
+        fixture.aiRequests.some((r) => r.system.includes("NovelAI V5")),
+      );
+
+      // Apply AI result (append mode) to NovelAI page and verify undo restores original draft
+      await panel.getByRole("button", { name: "填入生图页" }).click();
+      await panel.getByText(/已追加填入 AI 提示词/).waitFor();
+      await page.bringToFront();
+      await ensureRawPrompt();
+      const writtenPrompt = (await prompt.textContent()) || "";
+      assert.ok(writtenPrompt.includes("existing draft tag"));
+      assert.ok(writtenPrompt.includes("1.2::transparent umbrella::"));
+
+      await panel.bringToFront();
+      await panel
+        .locator(".toast")
+        .getByRole("button", { name: "撤回" })
+        .click();
+      await panel.getByText("已撤回刚才的页面写入").waitFor();
+      await page.bringToFront();
+      await ensureRawPrompt();
+      assert.equal((await prompt.textContent())?.trim(), "existing draft tag");
+
+      // Refine current page draft mode
+      await panel.bringToFront();
+      await panel.getByRole("button", { name: "改写页面草稿" }).click();
+      await panel.getByRole("button", { name: "读取当前页面草稿" }).click();
+      await panel.getByText(/已读取：正向/).waitFor();
+      await panel.getByLabel(/修改 \/ 扩写指令/).fill("改成黄昏樱花氛围");
+      await panel.getByRole("button", { name: "AI 改写 / 扩写草稿" }).click();
+      await panel.getByText("已按要求改写为黄昏樱花银发").waitFor();
+      await panel.getByRole("button", { name: "存为正向词块" }).click();
+      await panel.getByText(/已存入词块库/).waitFor();
+      console.log(
+        "AI natural language prompt conversion (V4/V4.5/V5 + refine + undo + secret isolation) OK",
+      );
+    }
+
+    // Clean up test AI profile before WebDAV reload checks
+    await send("aiDeleteProfile", { id: afterAiSave.ai.profiles[0].id });
+    assert.equal((await state()).ai.profiles.length, 0);
+
     if (fixture)
       await verifyDav(
         fixture,

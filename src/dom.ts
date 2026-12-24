@@ -562,6 +562,7 @@ export async function applyPromptParts(parts: {
   character?: string;
   characterNegative?: string;
   roleIndex?: number;
+  roles?: { name?: string; prompt?: string; negative?: string }[];
   mode: "replace" | "append";
 }) {
   const old = await capture(false);
@@ -572,6 +573,9 @@ export async function applyPromptParts(parts: {
   const wantNeg = parts.negative?.trim()
     ? mergePromptText(old.negative, parts.negative, parts.mode)
     : undefined;
+  const multiRoles = (parts.roles ?? []).filter(
+    (r) => r.prompt?.trim() || r.negative?.trim(),
+  );
   const hasChar = Boolean(
     parts.character?.trim() || parts.characterNegative?.trim(),
   );
@@ -582,14 +586,71 @@ export async function applyPromptParts(parts: {
   if (wantNeg !== undefined) {
     if (!write(negative(), wantNeg)) errors.add(labels.negative);
   }
-  let targetIdx = -1;
-  let wantCharPos: string | undefined;
-  let wantCharNeg: string | undefined;
-  if (hasChar) {
+  const writeRoleAt = async (
+    idx: number,
+    charPos: string,
+    charNeg: string,
+  ): Promise<{ pos?: string; neg?: string }> => {
+    const root = roles()[idx];
+    if (!root) {
+      errors.add(`角色 #${idx + 1}`);
+      return {};
+    }
+    const boxes = () => many(".ProseMirror", root);
+    if (boxes().every((e) => !e.getBoundingClientRect().width)) {
+      const buttons = many("button", root.firstElementChild ?? root);
+      if (buttons.length === 5) buttons[4].click();
+      await sleep(220);
+    }
+    const selected = boxes().findIndex(shown);
+    const activate = async (index: number) => {
+      const el = boxes()[index];
+      if (el && !shown(el)) {
+        const button = many("button", root).find((b) =>
+          (index === 0 ? /^Prompt$/i : /^Undesired Content$/i).test(value(b)),
+        );
+        button?.click();
+        await sleep();
+      }
+      return boxes()[index];
+    };
+    let wantP: string | undefined;
+    let wantN: string | undefined;
+    if (charPos.trim()) {
+      const el = await activate(0);
+      wantP = mergePromptText(value(el), charPos, parts.mode);
+      if (!write(el, wantP)) errors.add("人物正向词");
+    }
+    if (charNeg.trim()) {
+      const el = await activate(1);
+      wantN = mergePromptText(value(el), charNeg, parts.mode);
+      if (!write(el, wantN)) errors.add("人物反向词");
+    }
+    if (selected >= 0) await activate(selected);
+    return { pos: wantP, neg: wantN };
+  };
+
+  const writtenRoles: { idx: number; pos?: string; neg?: string }[] = [];
+  if (multiRoles.length > 0) {
+    const limit = Math.min(multiRoles.length, 22);
+    for (let i = 0; i < limit; i++) {
+      const item = multiRoles[i];
+      while (roles().length <= i) {
+        if (!(await addRole(item.prompt || ""))) break;
+      }
+      if (roles().length <= i) {
+        errors.add(`角色 #${i + 1}`);
+        continue;
+      }
+      const res = await writeRoleAt(i, item.prompt || "", item.negative || "");
+      writtenRoles.push({ idx: i, ...res });
+    }
+  } else if (hasChar) {
     const requested =
       typeof parts.roleIndex === "number" && Number.isInteger(parts.roleIndex)
         ? parts.roleIndex
         : 0;
+    let targetIdx = -1;
     if (requested < 0) {
       if (roles().length >= 22 || !(await addRole(parts.character || "")))
         errors.add("新增角色");
@@ -603,60 +664,26 @@ export async function applyPromptParts(parts: {
       else targetIdx = clamped;
     }
     if (targetIdx >= 0) {
-      const root = roles()[targetIdx];
-      const boxes = () => many(".ProseMirror", root);
-      if (boxes().every((e) => !e.getBoundingClientRect().width)) {
-        const buttons = many("button", root.firstElementChild ?? root);
-        if (buttons.length === 5) buttons[4].click();
-        await sleep(220);
-      }
-      const selected = boxes().findIndex(shown);
-      const activate = async (index: number) => {
-        const el = boxes()[index];
-        if (el && !shown(el)) {
-          const button = many("button", root).find((b) =>
-            (index === 0 ? /^Prompt$/i : /^Undesired Content$/i).test(value(b)),
-          );
-          button?.click();
-          await sleep();
-        }
-        return boxes()[index];
-      };
-      if (parts.character?.trim()) {
-        const el = await activate(0);
-        wantCharPos = mergePromptText(value(el), parts.character, parts.mode);
-        if (!write(el, wantCharPos)) errors.add("人物正向词");
-      }
-      if (parts.characterNegative?.trim()) {
-        const el = await activate(1);
-        wantCharNeg = mergePromptText(
-          value(el),
-          parts.characterNegative,
-          parts.mode,
-        );
-        if (!write(el, wantCharNeg)) errors.add("人物反向词");
-      }
-      if (selected >= 0) await activate(selected);
+      const res = await writeRoleAt(
+        targetIdx,
+        parts.character || "",
+        parts.characterNegative || "",
+      );
+      writtenRoles.push({ idx: targetIdx, ...res });
     }
   }
-  if (wantPos !== undefined || wantNeg !== undefined || targetIdx >= 0) {
-    await sleep(targetIdx >= 0 ? 280 : 100);
+  if (wantPos !== undefined || wantNeg !== undefined || writtenRoles.length) {
+    await sleep(writtenRoles.length ? 280 : 100);
     const read = await capture(false);
     if (wantPos !== undefined && !samePrompt(read.prompt, wantPos))
       errors.add("正向词");
     if (wantNeg !== undefined && !samePrompt(read.negative, wantNeg))
       errors.add(labels.negative);
-    if (targetIdx >= 0) {
-      const r = read.roles[targetIdx];
-      if (
-        wantCharPos !== undefined &&
-        !samePrompt(r?.prompt ?? "", wantCharPos)
-      )
+    for (const w of writtenRoles) {
+      const r = read.roles[w.idx];
+      if (w.pos !== undefined && !samePrompt(r?.prompt ?? "", w.pos))
         errors.add("人物正向词");
-      if (
-        wantCharNeg !== undefined &&
-        !samePrompt(r?.negative ?? "", wantCharNeg)
-      )
+      if (w.neg !== undefined && !samePrompt(r?.negative ?? "", w.neg))
         errors.add("人物反向词");
     }
   }

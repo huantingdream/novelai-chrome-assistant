@@ -3,9 +3,10 @@ import { PromptBar } from "./prompt-bar.tsx";
 import { PositionGrid } from "./position-grid.tsx";
 import { PngImportPanel } from "./png-import-ui.tsx";
 import { SnippetWorkbench } from "./snippets-ui.tsx";
+import { AiPromptWorkbench } from "./ai-ui.tsx";
 import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
-import { LocalSettings, Tasks } from "./archive-ui.tsx";
+import { LocalSettings, Tasks, type SettingsTab } from "./archive-ui.tsx";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -698,7 +699,10 @@ function App() {
       return init;
     }),
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
-    [presetView, setPresetView] = useState<"presets" | "snippets">("presets"),
+    [settingsSub, setSettingsSub] = useState<SettingsTab>("archive"),
+    [presetView, setPresetView] = useState<"presets" | "snippets" | "ai">(
+      "presets",
+    ),
     [query, setQuery] = useState(""),
     [activeGroup, setActiveGroup] = useState<string>("all"),
     [savedView, setSavedView] = useState<"compact" | "cards" | null>(() =>
@@ -1050,7 +1054,7 @@ function App() {
             {tab === 0 && (
               <>
                 <div
-                  className="sub-nav cols-2"
+                  className="sub-nav cols-3"
                   role="tablist"
                   aria-label="预设模式"
                 >
@@ -1061,7 +1065,7 @@ function App() {
                     onClick={() => setPresetView("presets")}
                   >
                     <Layers />
-                    整套预设 ({items.length})
+                    预设 ({items.length})
                   </button>
                   <button
                     aria-label="词块拼装"
@@ -1070,10 +1074,33 @@ function App() {
                     onClick={() => setPresetView("snippets")}
                   >
                     <Blocks />
-                    词块拼装 ({state.snippets?.length ?? 0})
+                    词块 ({state.snippets?.length ?? 0})
+                  </button>
+                  <button
+                    aria-label="AI 转换"
+                    aria-pressed={presetView === "ai"}
+                    className={presetView === "ai" ? "on" : ""}
+                    onClick={() => setPresetView("ai")}
+                  >
+                    <Sparkles />
+                    AI 转换
                   </button>
                 </div>
-                {presetView === "snippets" ? (
+                {presetView === "ai" ? (
+                  <AiPromptWorkbench
+                    state={state}
+                    run={run}
+                    onOpenSettings={() => {
+                      setSettingsSub("ai");
+                      setTab(3);
+                    }}
+                    onCreatePreset={(draft) => {
+                      setPresetView("presets");
+                      setEdit(draft);
+                    }}
+                    onUndoWrite={undoPageWrite}
+                  />
+                ) : presetView === "snippets" ? (
                   <SnippetWorkbench
                     state={state}
                     run={run}
@@ -1643,6 +1670,12 @@ function App() {
                 run={run}
                 theme={theme}
                 onThemeChange={changeTheme}
+                initialSub={settingsSub}
+                onSubChange={setSettingsSub}
+                onGoAiWorkbench={() => {
+                  setPresetView("ai");
+                  setTab(0);
+                }}
               />
             )}
           </>

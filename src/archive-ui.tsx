@@ -1,7 +1,8 @@
 import { Transfer, DriveSyncControls, ChromeSyncCard } from "./transfer-ui.tsx";
+import { AiSettings } from "./ai-settings-ui.tsx";
 import { features } from "./features.ts";
 import { DavUI, Conflicts } from "./dav-ui.tsx";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   FolderOpen,
   Check,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Archive,
   Palette,
+  Bot,
   X,
 } from "lucide-react";
 import {
@@ -400,16 +402,32 @@ function DriveCard({ state, run }: Props) {
   );
 }
 
-type SettingsTab = "archive" | "cloud" | "policy" | "backup";
+export type SettingsTab = "archive" | "cloud" | "ai" | "policy" | "backup";
 
 export function LocalSettings({
   state,
   run,
   theme,
   onThemeChange,
-}: Props & { theme?: ThemeId; onThemeChange?: (next: ThemeId) => void }) {
+  initialSub,
+  onSubChange,
+  onGoAiWorkbench,
+}: Props & {
+  theme?: ThemeId;
+  onThemeChange?: (next: ThemeId) => void;
+  initialSub?: SettingsTab;
+  onSubChange?: (next: SettingsTab) => void;
+  onGoAiWorkbench?: () => void;
+}) {
   const [s, set] = useState(state.settings);
-  const [sub, setSub] = useState<SettingsTab>("archive");
+  const [sub, setSubState] = useState<SettingsTab>(initialSub ?? "archive");
+  useEffect(() => {
+    if (initialSub) setSubState(initialSub);
+  }, [initialSub]);
+  const setSub = (next: SettingsTab) => {
+    setSubState(next);
+    onSubChange?.(next);
+  };
   const { owner } = state;
   const dirty = JSON.stringify(s) !== JSON.stringify(state.settings);
   const showSaveBar = sub === "archive" || sub === "policy" || dirty;
@@ -444,11 +462,12 @@ export function LocalSettings({
         </button>
       </div>
 
-      <div className="sub-nav" role="tablist" aria-label="设置分类">
+      <div className="sub-nav cols-5" role="tablist" aria-label="设置分类">
         {(
           [
             ["archive", "归档", HardDrive],
             ["cloud", "同步", Cloud],
+            ["ai", "AI", Bot],
             ["policy", "策略", SlidersHorizontal],
             ["backup", "备份", Archive],
           ] as const
@@ -555,6 +574,10 @@ export function LocalSettings({
           <DriveCard state={state} run={run} />
           <DavUI key={owner + (state.link?.id || "")} state={state} run={run} />
         </>
+      )}
+
+      {sub === "ai" && (
+        <AiSettings state={state} run={run} onGoWorkbench={onGoAiWorkbench} />
       )}
 
       {sub === "policy" && (

@@ -20,6 +20,15 @@ import { allCategories, freshSnippet } from "./snippets.ts";
 import { snippetTarget } from "./model.ts";
 import { configureLink, linkState } from "./vault.ts";
 import {
+  aiState,
+  deleteAiProfile,
+  listAiModels,
+  runAiConvert,
+  saveAiProfile,
+  selectAiProfile,
+  testAiConfig,
+} from "./ai-vault.ts";
+import {
   all,
   put,
   get,
@@ -94,12 +103,19 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       }
       return value;
     }
+    if (m.op === "aiSaveProfile") return saveAiProfile(m);
+    if (m.op === "aiDeleteProfile") return deleteAiProfile(String(m.id ?? ""));
+    if (m.op === "aiSelectProfile") return selectAiProfile(String(m.id ?? ""));
+    if (m.op === "aiTest") return testAiConfig(m);
+    if (m.op === "aiModels") return listAiModels(m);
+    if (m.op === "aiConvert") return runAiConvert(m);
     if (m.op === "state") {
       const u =
         (await get<Awaited<ReturnType<typeof user>>>("users", owner)) ??
         (await edit(owner, () => {}));
       return {
         ...u,
+        ai: await aiState(),
         drive: await driveLink(owner),
         driveConfig: await driveConfigState(),
         ...(await driveSyncState(owner)),

@@ -1,14 +1,18 @@
 {
   "manifest_version": 3,
   "name": "NovelAI Assistant · 绘图助手",
-  "version": "1.11.2",
+  "version": "1.12.0",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyVu0QBWRdAquZdiwcG+IDe54X3j3Rf3EzkTMHP3l8uE8xbzNOhJ1JWv8/5cpwakFfh1Y62KqGxjk5e/pWw0b73ygGYe4t0Zzy3w4Dvuz/2nZCH+PaGVqlhfY97nFk5htm8cCvNuGotpVQFT6kWNCsTKrGTpxwj9W8nPzVC/imMbVZldVK+1PvHKkMV/6PK5vitTk70kXCGD0JzxSsV+mUhiG5N/HFMnrXG8SZEqWPQqXKWdEOh1il5Rq+JaJq/a4YdNaitsA5PIne7eU01DedziZYm70FPdTxH6wUEV88VqyY+8kFOA4ozIwI2LjWQ2oOqUFxy6BEIJtCDLPcc13YQIDAQAB",
   "description": "切换 NovelAI 生图预设，自动保存原图，查看用量，按需连接Google Drive 和 WebDAV。非官方扩展。",
   "host_permissions": ["https://novelai.net/*"],
   "permissions": ["sidePanel", "storage", "alarms", "scripting", "identity"],
   "optional_permissions": ["notifications"],
-  "optional_host_permissions": ["https://*/*"],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
   "action": { "default_title": "打开绘图助手" },
   "options_page": "index.html",
   "icons": {

@@ -1,3 +1,9 @@
+# 1.12.0 验收记录
+
+- **多协议 AI 接口接入与本地加密密钥库**：新增 `src/ai.ts`、`src/ai-vault.ts` 与 `src/ai-settings-ui.tsx`，在「设置 → AI」支持保存与切换多组 AI 配置，覆盖 **OpenAI 兼容协议**（内置 DeepSeek / OpenAI / OpenRouter / 硅基流动 / 本地 Ollama 快捷模板，并兼容任意中转站）、**Google Gemini 原生**与 **Anthropic Claude 原生**；支持按需拉取模型列表与连接测试。`public/manifest.json` 在 `optional_host_permissions` 中补充 `http://localhost/*` 与 `http://127.0.0.1/*` 供本地模型按需授权；远程接口强制 HTTPS，API Key 经 Web Crypto AES-GCM 加密或会话内存隔离存储于本机，不参与任何备份或云同步，且不向网页上下文开放任何 AI 通信操作。
+- **AI 自然语言转提示词工作台（全面适配 NovelAI V4 / V4.5 / V5）**：在「预设」页顶部新增第 3 个子标签「AI 转换」（`src/ai-ui.tsx`），支持「自然语言生成」与「改写页面草稿」（只读读取当前页面草稿再按指令改写/扩写）；提供画风倾向与三档语法模式（**V4 / V4.5 / V5 混合**、**V5 自然语言增强**、**纯 Danbooru 标签**），支持自动拆分正向词、可选反向词与多角色提示词（扩展 `src/dom.ts` 与 `src/content.ts` 原子写入多角色并同步生成页内提示词卡片块），结果支持编辑、单栏存词块、转整套预设、追加/覆盖写入生图页与通知条一键「撤回」，以及本机最近 8 条生成历史回溯。
+- **自动化验证**：类型检查（`npm run check`）、81 项单元测试（含新增 `tests/ai.test.ts` 覆盖 URL 校验、三协议请求/响应、V4/V4.5/V5 系统提示词、思维链与 JSON 容错解析、模型列表过滤及错误映射）及隔离 Chrome 端到端回归（`TEST_DAV=1`，通过本机环回模拟 AI 接口实测模型拉取、连接测试、密钥与导出备份隔离、V5 自然语言生成、追加写入生图页与一键撤回、读取页面草稿改写与存词块，同时完整通过 WebDAV 与全部既有回归）全部通过。真实第三方公网 AI 服务（OpenAI/DeepSeek/Gemini/Claude）需用户填入自有 Key 后按需实测；未触碰用户网页草稿与真实云端数据。
+
 # 1.11.2 验收记录
 
 - **统一公开 Release 与本机为「固定公开 `key` + 通用 Web OAuth」**：将公开 RSA `key` 写入 `public/manifest.json` 固定扩展 ID，彻底移除 `scripts/build.mjs` 对本地 `google-client.local` / `google-portable.local` 的隐式 `oauth2` 注入（仅保留显式 `NAI_STRIP_KEY=1` 与 `NAI_GOOGLE_CLIENT_ID` 可选开关），使本机 `dist/`、GitHub 源码构建与公开 Release 包完全一致；无需内置任何个人 OAuth 客户端，同时保证跨电脑 Chrome 原生同步互通、Web OAuth 回调地址稳定、插件覆盖更新免重配。

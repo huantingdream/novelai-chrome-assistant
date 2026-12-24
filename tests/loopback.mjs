@@ -1,4 +1,5 @@
 import { createServer } from "node:https";
+import { createServer as createHttpServer } from "node:http";
 import { X509Certificate, createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile, cp } from "node:fs/promises";
@@ -12,7 +13,12 @@ export async function loopback(profile, source) {
   await cp(source, target, { recursive: true });
   const f = resolve(target, "manifest.json");
   const m = JSON.parse(await readFile(f, "utf8"));
-  m.host_permissions.push("https://127.0.0.1/*");
+  m.host_permissions.push("https://127.0.0.1/*", "http://127.0.0.1/*");
+  if (Array.isArray(m.optional_host_permissions)) {
+    m.optional_host_permissions = m.optional_host_permissions.filter(
+      (p) => p !== "http://127.0.0.1/*",
+    );
+  }
   await writeFile(f, JSON.stringify(m));
   const pem = resolve(profile, "webdav.pem"),
     pk = resolve(profile, "webdav.key");
@@ -99,13 +105,83 @@ export async function loopback(profile, source) {
   await new Promise((resolve, reject) =>
     server.once("error", reject).listen(0, "127.0.0.1", resolve),
   );
+  const aiRequests = [];
+  const aiServer = createHttpServer(async (req, res) => {
+    const json = (status, body) => {
+      res.statusCode = status;
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(body));
+    };
+    if (req.method === "GET" && req.url === "/v1/models") {
+      return json(200, {
+        data: [{ id: "mock-nai-v5" }, { id: "mock-nai-v4" }],
+      });
+    }
+    if (req.method === "POST" && req.url === "/v1/chat/completions") {
+      const chunks = [];
+      for await (const b of req) chunks.push(b);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      aiRequests.push({
+        auth: req.headers.authorization || "",
+        model: body.model,
+        system: body.messages?.[0]?.content || "",
+        user: body.messages?.[1]?.content || "",
+      });
+      const userMsg = String(body.messages?.[1]?.content || "");
+      if (userMsg.includes("Reply with OK.")) {
+        return json(200, {
+          choices: [{ message: { content: "OK" } }],
+        });
+      }
+      if (userMsg.includes("Current NovelAI page draft")) {
+        return json(200, {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  positive:
+                    "1girl, silver hair, cherry blossoms, golden sunset, 1.2::cinematic lighting::",
+                  negative: "lowres, blurry, watermark",
+                  roles: [],
+                  summary: "已按要求改写为黄昏樱花银发",
+                }),
+              },
+            },
+          ],
+        });
+      }
+      return json(200, {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                positive:
+                  "1girl, neon Tokyo street at rainy night, reflections on wet asphalt, 1.2::transparent umbrella::, cinematic rim lighting",
+                negative: "lowres, bad anatomy, text, watermark",
+                roles: [],
+                summary: "雨夜霓虹涩谷少女（V5 自然语言增强）",
+              }),
+            },
+          },
+        ],
+      });
+    }
+    return json(404, { error: { message: "unknown mock endpoint" } });
+  });
+  await new Promise((resolve, reject) =>
+    aiServer.once("error", reject).listen(0, "127.0.0.1", resolve),
+  );
   return {
     target,
     hash,
     url: "https://127.0.0.1:" + server.address().port + "/root/",
+    aiUrl: "http://127.0.0.1:" + aiServer.address().port + "/v1",
+    aiRequests,
     files,
     control,
     close: () => {
+      aiServer.closeAllConnections();
+      aiServer.close();
       server.closeAllConnections();
       server.close();
     },
