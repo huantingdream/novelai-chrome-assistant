@@ -1,3 +1,9 @@
+# 1.10.1 验收记录
+
+- **根治积木输入框抖动**：`src/page-blocks-ui.ts` 新增 `renderSignature` 脏检查（空闲 `MutationObserver` / 定时同步零 DOM 重建），`src/dom.ts` 的 `writeSlotText` 锁定并恢复窗口与可滚动祖先容器滚动位置，提示词区改用真实 `scrollHeight` 精准自适应高度且头部改单行不折行稳态布局。
+- **视觉美学精修**：消除外框/卡片/文本框三层边框嵌套，提示词编辑区无边框自然融入卡片，全套替换为细线条 SVG 矢量图标（拖拽点、眼睛静音、同组替换、加减权、撤销、原版框等），工具按钮采用渐进显露（默认柔和隐退、悬停/聚焦/静音/带权重时亮起），注释行改为轻盈斜体备注条。
+- **自动化验证**：类型检查、75 项单元测试及隔离 Chrome 端到端回归（新增 Shadow DOM 实例跨空闲周期零重建防抖动断言）全部通过。
+
 # 1.10.0 验收记录
 
 - **一体式带标题/注释积木输入框**：重构 `src/page-blocks-ui.ts` 并扩展 `src/page-blocks.ts`（`PromptBlock.note`、`updateBlockMeta`）与 `src/content.ts`（`flushPendingEdits`），在导入预设或词块后以 Shadow DOM 块级输入框视觉接管原提示词区（原 ProseMirror 节点以 1px 透明遮罩维持 `shown()` 与 `execCommand` 完整可用，右上角支持「原版框 ↔ 积木框」无缝切换）。

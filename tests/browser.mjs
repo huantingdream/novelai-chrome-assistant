@@ -1314,6 +1314,22 @@ try {
       ),
       "1",
     );
+    // Anti-jitter check: idle observer cycles must NOT destroy/recreate Shadow DOM nodes
+    await page.evaluate(() => {
+      const host = document.querySelector('[data-nai-blocks-slot="positive"]');
+      const shell = host?.shadowRoot?.querySelector(".shell");
+      if (shell) shell.__naiStableRef = "steady";
+    });
+    await page.waitForTimeout(900);
+    assert.equal(
+      await page.evaluate(() => {
+        const host = document.querySelector(
+          '[data-nai-blocks-slot="positive"]',
+        );
+        return host?.shadowRoot?.querySelector(".shell")?.__naiStableRef;
+      }),
+      "steady",
+    );
     // Editable title, comment note, and direct prompt content live inside each block
     await blockHost.getByLabel("块标题 淡彩").waitFor();
     await blockHost.getByLabel("块标题 银发").waitFor();

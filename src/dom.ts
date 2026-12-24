@@ -773,7 +773,26 @@ export function readSlotText(slot: VisibleSlot): string {
 }
 
 export function writeSlotText(slot: VisibleSlot, text: string): boolean {
+  // Preserve scroll positions across window and any scrollable ancestors so
+  // background writes to a masked ProseMirror never cause viewport jitter.
+  const winX = window.scrollX;
+  const winY = window.scrollY;
+  const scrollers: { el: HTMLElement; top: number; left: number }[] = [];
+  let p = slot.editor.parentElement;
+  while (p) {
+    if (p.scrollHeight > p.clientHeight || p.scrollWidth > p.clientWidth) {
+      scrollers.push({ el: p, top: p.scrollTop, left: p.scrollLeft });
+    }
+    p = p.parentElement;
+  }
   const ok = write(slot.editor, text);
+  for (const s of scrollers) {
+    if (s.el.scrollTop !== s.top) s.el.scrollTop = s.top;
+    if (s.el.scrollLeft !== s.left) s.el.scrollLeft = s.left;
+  }
+  if (window.scrollX !== winX || window.scrollY !== winY) {
+    window.scrollTo(winX, winY);
+  }
   if (ok && slot.key === "positive") clearComposition();
   return ok;
 }
