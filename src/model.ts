@@ -83,6 +83,8 @@ export const preset = z.object({
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
   deleted: z.boolean().optional(),
+  pinned: z.boolean().optional(),
+  group: z.string().trim().max(40).optional(),
   // Informational only. Older clients ignore these; merge decisions use rev/history.
   createdAt: z.number().int().positive().optional(),
   updatedAt: z.number().int().positive().optional(),
@@ -229,6 +231,12 @@ export function editParts(p: Preset, changes: Partial<Parts>): Preset {
 }
 export function snapshot(input: Preset): Preset {
   const p = preset.parse(input);
+  if (!p.pinned) delete p.pinned;
+  if (p.group !== undefined) {
+    const g = p.group.trim();
+    if (g) p.group = g;
+    else delete p.group;
+  }
   p.apply = p.apply.filter((k) => p.saved.includes(k));
   const empty = blank();
   for (const k of keys)

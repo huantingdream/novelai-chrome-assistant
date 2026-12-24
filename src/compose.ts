@@ -1,4 +1,5 @@
 import { orderedPrompt, positive } from "./prompt.ts";
+import { cleanFragment, normalizePromptLines } from "./snippets.ts";
 import type { Preset, Fields } from "./model.ts";
 export type Last = {
   output: string;
@@ -6,6 +7,29 @@ export type Last = {
   suffix: string;
   subject: string;
 };
+
+function stripLeadingSegment(text: string, prefix: string): string | null {
+  const cleanPrefix = cleanFragment(prefix);
+  if (!cleanPrefix || !text.startsWith(cleanPrefix)) return null;
+  const rest = text.slice(cleanPrefix.length);
+  if (!rest) return "";
+  if (/^[,，、\s]+/.test(rest)) return rest.replace(/^[,，、\s]+/, "");
+  return null;
+}
+
+function stripTrailingSegment(text: string, suffix: string): string | null {
+  const cleanSuffix = cleanFragment(suffix);
+  if (!cleanSuffix || !text.endsWith(cleanSuffix)) return null;
+  const head = text.slice(0, -cleanSuffix.length);
+  if (!head) return "";
+  if (/[,，、\s]+$/.test(head)) return head.replace(/[,，、\s]+$/, "");
+  return null;
+}
+
+function joinLines(parts: string[]): string {
+  return parts.map(cleanFragment).filter(Boolean).join(",\n");
+}
+
 export function compose(p: Preset, cur: Fields, last?: Last) {
   const has = (k: Preset["apply"][number]) =>
     p.saved.includes(k) && p.apply.includes(k);
@@ -23,71 +47,81 @@ export function compose(p: Preset, cur: Fields, last?: Last) {
       suffix: p.values.quality,
     };
   }
-  let subject = cur.prompt.trim();
-  if (original !== undefined && original.trim() === subject)
+  const normalizedCurrent = normalizePromptLines(cur.prompt);
+  let subject = normalizedCurrent;
+  if (
+    original !== undefined &&
+    normalizePromptLines(original) === normalizedCurrent
+  )
     last = {
-      output: subject,
+      output: normalizedCurrent,
       subject: p.values.prompt,
       prefix: p.values.style,
       suffix: p.values.quality,
     };
   if (last) {
-    if (subject === last.output.trim()) subject = last.subject;
+    const lastOut = normalizePromptLines(last.output);
+    if (subject === lastOut) subject = normalizePromptLines(last.subject);
     else {
-      if (last.prefix && subject.startsWith(last.prefix + ", "))
-        subject = subject.slice(last.prefix.length + 2);
-      if (last.suffix && subject.endsWith(", " + last.suffix))
-        subject = subject.slice(0, -last.suffix.length - 2);
+      const noPre = last.prefix
+        ? stripLeadingSegment(subject, last.prefix)
+        : null;
+      if (noPre !== null) subject = noPre;
+      const noSuf = last.suffix
+        ? stripTrailingSegment(subject, last.suffix)
+        : null;
+      if (noSuf !== null) subject = noSuf;
     }
   }
-  let prefix = has("style") ? p.values.style.trim() : "",
-    suffix = has("quality") ? p.values.quality.trim() : "";
+  let prefix = has("style") ? cleanFragment(p.values.style) : "",
+    suffix = has("quality") ? cleanFragment(p.values.quality) : "";
   if (last) {
-    const current = cur.prompt.trim();
+    const lastOut = normalizePromptLines(last.output);
     if (
       !has("style") &&
       last.prefix &&
-      (current === last.output.trim() || current.startsWith(last.prefix + ", "))
+      (normalizedCurrent === lastOut ||
+        stripLeadingSegment(normalizedCurrent, last.prefix) !== null)
     )
-      prefix = last.prefix;
+      prefix = cleanFragment(last.prefix);
     if (
       !has("quality") &&
       last.suffix &&
-      (current === last.output.trim() || current.endsWith(", " + last.suffix))
+      (normalizedCurrent === lastOut ||
+        stripTrailingSegment(normalizedCurrent, last.suffix) !== null)
     )
-      suffix = last.suffix;
+      suffix = cleanFragment(last.suffix);
   }
-  if (has("prompt") && p.mode !== "combine") subject = p.values.prompt.trim();
+  if (has("prompt") && p.mode !== "combine")
+    subject = cleanFragment(p.values.prompt);
   if (p.mode === "combine" && has("prompt")) {
     const [before, after] = p.values.prompt.split("{subject}");
     if (
       !after &&
       !p.values.prompt.includes("{subject}") &&
-      subject === before.trim()
+      subject === cleanFragment(before)
     )
       subject = "";
     if (!has("style")) prefix = "";
     if (!has("quality")) suffix = "";
-    prefix = [prefix, before?.trim().replace(/,\s*$/, "")]
-      .filter(Boolean)
-      .join(", ");
-    suffix = [after?.trim().replace(/^,\s*/, ""), suffix]
-      .filter(Boolean)
-      .join(", ");
+    prefix = joinLines([prefix, before ?? ""]);
+    suffix = joinLines([after ?? "", suffix]);
   }
   // A manually split preset can intentionally repeat a weighted tag. Only
   // dedupe when wrapping the current page's text.
   if (!has("prompt") || p.mode === "combine") {
-    if (prefix && subject.startsWith(prefix + ", "))
-      subject = subject.slice(prefix.length + 2);
-    if (suffix && subject.endsWith(", " + suffix))
-      subject = subject.slice(0, -suffix.length - 2);
-    if (subject === prefix || subject === suffix) subject = "";
+    const noPre = prefix ? stripLeadingSegment(subject, prefix) : null;
+    if (noPre !== null) subject = noPre;
+    const noSuf = suffix ? stripTrailingSegment(subject, suffix) : null;
+    if (noSuf !== null) subject = noSuf;
+    const cleanSub = cleanFragment(subject);
+    if (cleanSub === prefix || cleanSub === suffix) subject = "";
+    else subject = cleanSub;
   }
   return {
     prefix,
     suffix,
     subject,
-    output: [prefix, subject, suffix].filter(Boolean).join(", "),
+    output: joinLines([prefix, subject, suffix]),
   };
 }

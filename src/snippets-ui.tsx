@@ -30,10 +30,10 @@ import {
 import {
   allCategories,
   assembleSnippets,
-  BUILTIN_CATEGORY_NAMES,
   defaultTargetForCategory,
   freshSnippet,
   presetFromAssembly,
+  SUGGESTED_CATEGORIES,
   TARGET_LABELS,
 } from "./snippets.ts";
 import { lifetime, stamp } from "./time.ts";
@@ -98,8 +98,12 @@ function SnippetEditor({
     window.scrollTo(0, 0);
   }, []);
   const [s, set] = useState<Snippet>(init);
-  const [creatingCat, setCreatingCat] = useState(false);
-  const [newCatName, setNewCatName] = useState("");
+  const [creatingCat, setCreatingCat] = useState(
+    () => !categories.length || !s.category.trim(),
+  );
+  const [newCatName, setNewCatName] = useState(() =>
+    !categories.length ? s.category : "",
+  );
 
   const handleCategorySelect = (value: string) => {
     if (value === NEW_CATEGORY_SENTINEL) {
@@ -111,7 +115,7 @@ function SnippetEditor({
     set({
       ...s,
       category: value,
-      target: defaultTargetForCategory(value, customCategories),
+      target: defaultTargetForCategory(value, categories),
     });
   };
 
@@ -161,13 +165,9 @@ function SnippetEditor({
                 ? newCatName.trim()
                 : s.category.trim();
               if (!s.name.trim()) throw Error("请填写词块名称");
-              if (!finalCategory) throw Error("请选择或输入分类名称");
+              if (!finalCategory) throw Error("请选择或输入标签名称");
               if (!s.content.trim()) throw Error("请填写提示词内容");
-              if (
-                creatingCat &&
-                !BUILTIN_CATEGORY_NAMES.has(finalCategory) &&
-                !customCategories.some((c) => c.name === finalCategory)
-              ) {
+              if (!customCategories.some((c) => c.name === finalCategory)) {
                 await api("saveSnippetCategories", {
                   owner,
                   categories: [
@@ -201,33 +201,84 @@ function SnippetEditor({
               onChange={(e) => set({ ...s, name: e.target.value })}
             />
           </label>
-          <label>
-            所属分类
-            <select
-              aria-label="所属分类"
-              value={creatingCat ? NEW_CATEGORY_SENTINEL : s.category}
-              onChange={(e) => handleCategorySelect(e.target.value)}
-            >
-              {categories.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name}
+          {categories.length > 0 ? (
+            <label>
+              所属标签
+              <select
+                aria-label="所属标签"
+                value={creatingCat ? NEW_CATEGORY_SENTINEL : s.category}
+                onChange={(e) => handleCategorySelect(e.target.value)}
+              >
+                {categories.map((c) => (
+                  <option key={c.name} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+                <option value={NEW_CATEGORY_SENTINEL}>
+                  ＋ 新建自定义标签…
                 </option>
-              ))}
-              <option value={NEW_CATEGORY_SENTINEL}>＋ 新建自定义分类…</option>
-            </select>
-          </label>
+              </select>
+            </label>
+          ) : (
+            <label>
+              自定义标签
+              <input
+                aria-label="自定义标签"
+                value={newCatName}
+                maxLength={40}
+                placeholder="如 画风 / 人物 / 负面"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewCatName(val);
+                  set((prev) => ({
+                    ...prev,
+                    target: defaultTargetForCategory(val, categories),
+                  }));
+                }}
+              />
+            </label>
+          )}
         </div>
 
-        {creatingCat && (
+        {creatingCat && categories.length > 0 && (
           <label>
-            新分类名称
+            新标签名称
             <input
+              aria-label="新标签名称"
               value={newCatName}
               maxLength={40}
               placeholder="如 光影 / 构图 / 表情"
-              onChange={(e) => setNewCatName(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setNewCatName(val);
+                set((prev) => ({
+                  ...prev,
+                  target: defaultTargetForCategory(val, categories),
+                }));
+              }}
             />
           </label>
+        )}
+
+        {creatingCat && (
+          <div className="row wrap" style={{ margin: "6px 0 2px" }}>
+            <small style={{ marginRight: 2 }}>快捷填入：</small>
+            {SUGGESTED_CATEGORIES.filter(
+              (c) => !categories.some((x) => x.name === c.name),
+            ).map((c) => (
+              <button
+                key={c.name}
+                type="button"
+                className="pill-tab"
+                onClick={() => {
+                  setNewCatName(c.name);
+                  set((prev) => ({ ...prev, target: c.target }));
+                }}
+              >
+                + {c.name}
+              </button>
+            ))}
+          </div>
         )}
 
         <div className="snippet-target-row">
@@ -310,7 +361,9 @@ function SnippetEditor({
           value={s.content}
           onChange={(e) => set({ ...s, content: e.target.value })}
         />
-        <small>支持权重括号与多标签逗号分隔，拼装时自动用逗号整齐衔接。</small>
+        <small>
+          支持权重括号与多标签逗号分隔，拼装时自动在下一行用逗号衔接，方便逐行修改。
+        </small>
       </section>
 
       <button className="wide" onClick={close}>
@@ -339,68 +392,73 @@ function CategoryManager({
   const [target, setTarget] = useState<SnippetTarget>("positive");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameTo, setRenameTo] = useState("");
+  const [renameTarget, setRenameTarget] = useState<SnippetTarget>("positive");
 
-  const add = () =>
+  const addCategory = (catName: string, catTarget: SnippetTarget) =>
     run(async () => {
-      const clean = name.trim();
-      if (!clean) throw Error("请输入分类名称");
-      if (categories.some((c) => c.name === clean)) throw Error("该分类已存在");
+      const clean = catName.trim();
+      if (!clean) throw Error("请输入标签名称");
+      if (categories.some((c) => c.name === clean)) throw Error("该标签已存在");
+      const base = categories.map((c) => ({ name: c.name, target: c.target }));
       await api("saveSnippetCategories", {
         owner,
-        categories: [...customCategories, { name: clean, target }],
+        categories: [...base, { name: clean, target: catTarget }],
       });
       setName("");
-      return "已添加分类「" + clean + "」";
+      return "已添加标签「" + clean + "」";
     });
 
   const remove = (catName: string) =>
     run(async () => {
       if ((counts.get(catName) ?? 0) > 0)
-        throw Error("该分类下仍有词块，请先重命名或移走词块");
+        throw Error("该标签下仍有词块，请先改名合并或移走词块");
       await api("saveSnippetCategories", {
         owner,
         categories: customCategories.filter((c) => c.name !== catName),
       });
-      return "已删除分类「" + catName + "」";
+      return "已删除标签「" + catName + "」";
     });
 
   const confirmRename = (from: string) =>
     run(async () => {
       const to = renameTo.trim();
-      if (!to) throw Error("请输入新的分类名称");
-      if (to === from) {
-        setRenaming(null);
-        return;
-      }
-      await api("renameSnippetCategory", { owner, from, to });
+      if (!to) throw Error("请输入新的标签名称");
+      await api("renameSnippetCategory", {
+        owner,
+        from,
+        to,
+        target: renameTarget,
+      });
       setRenaming(null);
-      return `已将分类「${from}」改名为「${to}」`;
+      return from === to
+        ? `已更新标签「${to}」的默认栏位`
+        : `已将标签「${from}」更新为「${to}」`;
     });
 
-  const customList = categories.filter(
-    (c) => !BUILTIN_CATEGORY_NAMES.has(c.name),
+  const remainingSuggestions = SUGGESTED_CATEGORIES.filter(
+    (s) => !categories.some((c) => c.name === s.name),
   );
 
   return (
     <section className="cat-manager">
       <div className="row">
         <FolderPlus />
-        <h3>分类管理</h3>
+        <h3>自定义标签管理</h3>
         <span className="spacer" />
-        <button className="icon" aria-label="收起分类管理" onClick={close}>
+        <button className="icon" aria-label="收起标签管理" onClick={close}>
           <X />
         </button>
       </div>
       <div className="cat-add-row">
         <input
-          aria-label="新建分类名称"
+          aria-label="新建标签名称"
           maxLength={40}
-          placeholder="新分类名（如 光影、构图、表情）"
+          placeholder="新标签名（如 画风、光影、人物）"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <select
-          aria-label="新分类默认栏位"
+          aria-label="新标签默认栏位"
           value={target}
           onChange={(e) => setTarget(e.target.value as SnippetTarget)}
         >
@@ -410,24 +468,52 @@ function CategoryManager({
             </option>
           ))}
         </select>
-        <button className="primary" onClick={add}>
+        <button className="primary" onClick={() => addCategory(name, target)}>
           添加
         </button>
       </div>
-      {customList.length > 0 ? (
+      {remainingSuggestions.length > 0 && (
+        <div className="row wrap" style={{ margin: "8px 0 2px" }}>
+          <small style={{ marginRight: 2 }}>快捷添加：</small>
+          {remainingSuggestions.map((s) => (
+            <button
+              key={s.name}
+              type="button"
+              className="pill-tab"
+              onClick={() => addCategory(s.name, s.target)}
+            >
+              + {s.name}
+            </button>
+          ))}
+        </div>
+      )}
+      {categories.length > 0 ? (
         <div className="cat-list">
-          {customList.map((c) => {
+          {categories.map((c) => {
             const count = counts.get(c.name) ?? 0;
             return (
               <div className="cat-item" key={c.name}>
                 {renaming === c.name ? (
-                  <div className="row grow">
+                  <div className="cat-edit-row grow">
                     <input
-                      aria-label="重命名分类"
+                      aria-label="重命名标签"
                       value={renameTo}
                       maxLength={40}
                       onChange={(e) => setRenameTo(e.target.value)}
                     />
+                    <select
+                      aria-label="标签默认栏位"
+                      value={renameTarget}
+                      onChange={(e) =>
+                        setRenameTarget(e.target.value as SnippetTarget)
+                      }
+                    >
+                      {ALL_TARGETS.map((k) => (
+                        <option key={k} value={k}>
+                          {TARGET_LABELS[k]}
+                        </option>
+                      ))}
+                    </select>
                     <button
                       className="primary"
                       onClick={() => confirmRename(c.name)}
@@ -446,10 +532,11 @@ function CategoryManager({
                     </span>
                     <button
                       className="icon"
-                      title="重命名分类"
+                      title="编辑或改名合并标签"
                       onClick={() => {
                         setRenaming(c.name);
                         setRenameTo(c.name);
+                        setRenameTarget(c.target);
                       }}
                     >
                       <Pencil />
@@ -458,8 +545,8 @@ function CategoryManager({
                       className="icon danger"
                       title={
                         count > 0
-                          ? "分类下有词块，请先迁移或删除词块"
-                          : "删除空分类"
+                          ? "标签下仍有词块，可点编辑改名合并或先移走词块"
+                          : "删除空标签"
                       }
                       disabled={count > 0}
                       onClick={() => remove(c.name)}
@@ -474,7 +561,7 @@ function CategoryManager({
         </div>
       ) : (
         <small style={{ marginTop: 8 }}>
-          内置分类：画风、视角、外貌、服装、姿势、场景、质量词、反向词、人物词、人物反向。可在上方添加任意自定义分类。
+          所有标签均由你自由定制。上方输入标签名或点快捷添加即可开始，已有词块的旧分类会自动归入此处统一管理。
         </small>
       )}
     </section>
@@ -514,6 +601,15 @@ export function SnippetWorkbench({
     () => allCategories(snippets, customCategories),
     [snippets, customCategories],
   );
+
+  useEffect(() => {
+    if (
+      activeCategory !== "全部" &&
+      !categories.some((c) => c.name === activeCategory)
+    ) {
+      setActiveCategory("全部");
+    }
+  }, [activeCategory, categories]);
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
@@ -610,9 +706,9 @@ export function SnippetWorkbench({
 
   const newDraftForCurrentCategory = () =>
     freshSnippet(
-      activeCategory === "全部" ? categories[0].name : activeCategory,
+      activeCategory === "全部" ? (categories[0]?.name ?? "") : activeCategory,
       undefined,
-      customCategories,
+      categories,
     );
 
   const roleTargetLabel = roleIndex < 0 ? "新角色" : `角色 #${roleIndex + 1}`;
@@ -629,7 +725,7 @@ export function SnippetWorkbench({
           onClick={() => setManageCats(!manageCats)}
         >
           <FolderPlus />
-          分类
+          标签
         </button>
         <button
           className="primary"
@@ -864,44 +960,46 @@ export function SnippetWorkbench({
         )}
       </section>
 
-      <div className="filter-bar" role="tablist" aria-label="词块分类筛选">
-        <button
-          className={"pill-tab" + (activeCategory === "全部" ? " on" : "")}
-          onClick={() => setActiveCategory("全部")}
-        >
-          全部 ({snippets.length})
-        </button>
-        {categories.map((c) => {
-          const count = counts.get(c.name) ?? 0;
-          return (
-            <button
-              key={c.name}
-              className={
-                "pill-tab" +
-                (activeCategory === c.name ? " on" : "") +
-                (c.target === "negative"
-                  ? " neg-pill"
-                  : c.target === "character"
-                    ? " char-pill"
-                    : c.target === "characterNegative"
-                      ? " char-neg-pill"
-                      : "")
-              }
-              onClick={() => setActiveCategory(c.name)}
-            >
-              {c.name}
-              {count > 0 ? ` (${count})` : ""}
-            </button>
-          );
-        })}
-      </div>
+      {categories.length > 0 && (
+        <div className="filter-bar" role="tablist" aria-label="词块标签筛选">
+          <button
+            className={"pill-tab" + (activeCategory === "全部" ? " on" : "")}
+            onClick={() => setActiveCategory("全部")}
+          >
+            全部 ({snippets.length})
+          </button>
+          {categories.map((c) => {
+            const count = counts.get(c.name) ?? 0;
+            return (
+              <button
+                key={c.name}
+                className={
+                  "pill-tab" +
+                  (activeCategory === c.name ? " on" : "") +
+                  (c.target === "negative"
+                    ? " neg-pill"
+                    : c.target === "character"
+                      ? " char-pill"
+                      : c.target === "characterNegative"
+                        ? " char-neg-pill"
+                        : "")
+                }
+                onClick={() => setActiveCategory(c.name)}
+              >
+                {c.name}
+                {count > 0 ? ` (${count})` : ""}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {snippets.length >= 4 && (
         <div className="search-box">
           <Search />
           <input
             aria-label="搜索词块"
-            placeholder="搜索词块名称、分类或提示词…"
+            placeholder="搜索词块名称、标签或提示词…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -924,7 +1022,7 @@ export function SnippetWorkbench({
           </div>
           <h2>把常用提示词拆成积木存起来</h2>
           <p>
-            按画风、视角、姿势、外貌、人物词、反向词等分类单独保存，画图时像搭积木一样自由勾选拼装。
+            按你的习惯自由创建自定义标签分类保存，拼装时按行自动换行衔接，方便逐行修改。
           </p>
           <button onClick={() => setEditing(newDraftForCurrentCategory())}>
             <Plus />
@@ -938,7 +1036,7 @@ export function SnippetWorkbench({
           <p>
             {query
               ? `未找到匹配「${query}」的词块`
-              : `「${activeCategory}」分类下还没有词块`}
+              : `「${activeCategory}」标签下还没有词块`}
           </p>
           <div className="row" style={{ justifyContent: "center" }}>
             {query ? (
@@ -982,11 +1080,12 @@ export function SnippetWorkbench({
                 <strong>{item.name}</strong>
                 <div className="preset-meta">
                   <span className={"tag-pill " + tone}>{item.category}</span>
-                  {item.target !== "positive" && (
-                    <span className={"tag-pill " + tone}>
-                      {TARGET_LABELS[item.target]}
-                    </span>
-                  )}
+                  {item.target !== "positive" &&
+                    item.category !== TARGET_LABELS[item.target] && (
+                      <span className={"tag-pill " + tone}>
+                        {TARGET_LABELS[item.target]}
+                      </span>
+                    )}
                   {item.updatedAt && (
                     <span className="tag-pill" title={lifetime(item)}>
                       {stamp(item.updatedAt)}

@@ -1,8 +1,12 @@
 import { combineMeter } from "./trial.ts";
 import { active, edit, all, type User } from "./db.ts";
-import { reading, summarize, alerts, type Entry } from "./usage.ts";
+import { reading, summarize, costStats, alerts, type Entry } from "./usage.ts";
 export async function stats(u: User) {
-  return summarize(await all<Entry>("events", u.owner), u.settings.zone);
+  const list = await all<Entry>("events", u.owner);
+  return {
+    ...summarize(list, u.settings.zone),
+    cost: costStats(list),
+  };
 }
 export async function monitor(m: any) {
   const before = await active();

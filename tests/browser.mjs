@@ -154,7 +154,7 @@ try {
     );
     await field("质量词").fill("best quality");
     const revised =
-      "watercolor, 1.2::artist: Example::, custom ink, lighthouse, best quality";
+      "watercolor, 1.2::artist: Example::, custom ink,\nlighthouse,\nbest quality";
     assert.equal(await panel.locator(".split-preview").innerText(), revised);
     await press("页面原文");
     assert.equal(await panel.locator(".split-preview").innerText(), imported);
@@ -232,7 +232,7 @@ try {
   await panel.bringToFront();
   const result = await prompt.innerText();
   console.log("round trip:", result);
-  assert.equal(result.trim(), "watercolor, lighthouse");
+  assert.equal(result.replace(/\n+/g, "\n").trim(), "watercolor,\nlighthouse");
   assert.equal(
     (
       await page
@@ -346,8 +346,10 @@ try {
     await page.bringToFront();
     await page.waitForFunction(
       () =>
-        document.querySelector(".ProseMirror").innerText.trim() ===
-        "watercolor, cliffside",
+        document
+          .querySelector(".ProseMirror")
+          .innerText.replace(/\n+/g, "\n")
+          .trim() === "watercolor,\ncliffside",
     );
     await panel
       .locator("fieldset:enabled")
@@ -381,10 +383,12 @@ try {
     await prompt.fill("replaced");
     await prompt.press("Control+Enter");
     await page.waitForFunction(() => window.actions.length === 2);
-    assert.deepEqual(await page.evaluate(() => window.actions), [
-      "watercolor, lighthouse",
-      "watercolor, lighthouse",
-    ]);
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.actions.map((s) => s.replace(/\n+/g, "\n")),
+      ),
+      ["watercolor,\nlighthouse", "watercolor,\nlighthouse"],
+    );
     console.log(
       "style-only mask, generation button and shortcut with single activation OK",
     );
@@ -735,6 +739,22 @@ try {
     await panel.reload();
     await press("用量");
     await snap(panel, "quota");
+    // Verify image capacity estimation card reflects page quote (12 Anlas -> floor(59/12) = 4 images)
+    await panel
+      .getByLabel("可生成张数预测")
+      .filter({ hasText: "按当前生图页报价" })
+      .waitFor();
+    assert.match(
+      await panel.getByLabel("可生成张数预测").innerText(),
+      /约\s*4\s*张/,
+    );
+    await panel.getByLabel("单张预估 Anlas").fill("10");
+    assert.match(
+      await panel.getByLabel("可生成张数预测").innerText(),
+      /约\s*5\s*张/,
+    );
+    await panel.getByLabel("单张预估 Anlas").fill("");
+    console.log("usage image capacity estimator (page quote + custom cost) OK");
     const trialURL = "https://api.novelai.net/user/subscription";
     await page.route(trialURL, (r) =>
       r.fulfill({
@@ -785,14 +805,31 @@ try {
     console.log(
       "visible trial 3/30 -> 2/30 -> 1/30 -> 0/30, per-account trial alert mute OK",
     );
-    // Modular prompt snippet library & free multi-select assembly E2E
+    // Modular prompt snippet library with user-defined tags & newline-separated assembly E2E
     await panel.bringToFront();
     await press("预设");
     await panel.getByRole("button", { name: "词块拼装" }).click();
+    // Fresh snippet library has no hardcoded duplicate tag bar
+    assert.equal(
+      await panel.getByRole("tablist", { name: "词块标签筛选" }).count(),
+      0,
+    );
     const createSnippet = async (name, category, content, targetBtn) => {
       await press("新建词块");
       await panel.getByLabel("词块名称").fill(name);
-      await panel.getByLabel("所属分类").selectOption(category);
+      const selectLoc = panel.getByLabel("所属标签");
+      if ((await selectLoc.count()) > 0) {
+        const hasOption =
+          (await selectLoc.locator(`option[value="${category}"]`).count()) > 0;
+        if (hasOption) {
+          await selectLoc.selectOption(category);
+        } else {
+          await selectLoc.selectOption("__new_category__");
+          await panel.getByLabel("新标签名称").fill(category);
+        }
+      } else {
+        await panel.getByLabel("自定义标签").fill(category);
+      }
       if (targetBtn)
         await panel
           .getByRole("button", { name: targetBtn, exact: true })
@@ -822,13 +859,22 @@ try {
     );
     await createSnippet("角色负面", "人物反向", "extra fingers", "人物反向");
     assert.equal((await state()).snippets.length, 7);
-    // Inject a synthetic character prompt box on the synthetic page for character snippet verification
+    // Tag bar only shows tags actually created/used by user (no unused builtin clutter)
+    const tagTabsText = await panel
+      .getByRole("tablist", { name: "词块标签筛选" })
+      .innerText();
+    assert.doesNotMatch(tagTabsText, /服装|姿势|场景|质量词/);
+    // Inject a synthetic character prompt box and use realistic ProseMirror <p> blocks on base prompt
     await page.evaluate(() => {
+      const baseEl = document.querySelector(
+        ".prompt-input-box-base-prompt .ProseMirror",
+      );
+      baseEl.innerHTML = "<p>keep this draft</p>";
       const box = document.createElement("div");
       box.id = "test-char-box";
       box.className = "character-prompt-input";
       box.innerHTML =
-        '<input value="Alice"><div contenteditable="true" class="ProseMirror">standing</div><div contenteditable="true" class="ProseMirror"></div>';
+        '<input value="Alice"><div contenteditable="true" class="ProseMirror"><p>standing</p></div><div contenteditable="true" class="ProseMirror"><p><br class="ProseMirror-trailingBreak"></p></div>';
       document.body.append(box);
     });
     // Pick multiple snippets across base positive/negative and character positive/negative
@@ -847,7 +893,7 @@ try {
       (
         await panel.getByLabel("正向拼接预览", { exact: true }).innerText()
       ).trim(),
-      "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+      "watercolor, soft lighting,\nfrom above, dynamic angle,\nsilver hair,\nred eyes",
     );
     assert.equal(
       (
@@ -867,15 +913,39 @@ try {
       ).trim(),
       "extra fingers",
     );
-    // Append preserves existing draft on page and appends character prompt + character negative
+    // Helper to extract logical lines from ProseMirror <p>/<div> blocks (without innerText <p> double-newline inflation)
+    const readBlockLines = (loc) =>
+      loc.evaluate((el) => {
+        const blocks = el.querySelectorAll("p, div");
+        if (blocks.length)
+          return Array.from(blocks)
+            .map((b) => b.textContent.replace(/\u00a0/g, " ").trim())
+            .join("\n");
+        return el.innerText.replace(/\u00a0/g, " ").trim();
+      });
+    // Append preserves existing draft on page and puts each new snippet on its own line
     await press("追加到页面");
     await panel
       .getByRole("status")
       .filter({ hasText: "已追加拼装结果到生图页" })
       .waitFor();
     assert.equal(
-      (await prompt.innerText()).trim(),
-      "keep this draft, watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+      await readBlockLines(prompt),
+      "keep this draft,\nwatercolor, soft lighting,\nfrom above, dynamic angle,\nsilver hair,\nred eyes",
+    );
+    // Repeated append on ProseMirror <p> blocks must NEVER create empty spacer paragraphs or growing gaps
+    await panel
+      .locator(".snippet-card")
+      .filter({ hasText: "银发" })
+      .getByRole("button", { name: "+ 追加到页面" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已追加「银发」到生图页" })
+      .waitFor();
+    assert.equal(
+      await readBlockLines(prompt),
+      "keep this draft,\nwatercolor, soft lighting,\nfrom above, dynamic angle,\nsilver hair,\nred eyes,\nsilver hair",
     );
     const neg = page
       .locator(".prompt-input-box-undesired-content .ProseMirror:visible")
@@ -883,10 +953,10 @@ try {
     assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
     const charBoxes = page.locator("#test-char-box .ProseMirror");
     assert.equal(
-      (await charBoxes.nth(0).innerText()).trim(),
-      "standing, 1girl, school uniform",
+      await readBlockLines(charBoxes.nth(0)),
+      "standing,\n1girl, school uniform",
     );
-    assert.equal((await charBoxes.nth(1).innerText()).trim(), "extra fingers");
+    assert.equal(await readBlockLines(charBoxes.nth(1)), "extra fingers");
     // Replace only positive + character when negative is deselected, keeping page negative intact
     await panel.getByRole("button", { name: "移出 基础去畸形" }).click();
     await press("覆盖填入");
@@ -895,12 +965,12 @@ try {
       .filter({ hasText: "已覆盖填入生图页对应栏位" })
       .waitFor();
     assert.equal(
-      (await prompt.innerText()).trim(),
-      "watercolor, soft lighting, from above, dynamic angle, silver hair, red eyes",
+      await readBlockLines(prompt),
+      "watercolor, soft lighting,\nfrom above, dynamic angle,\nsilver hair,\nred eyes",
     );
     assert.match((await neg.innerText()).trim(), /lowres, bad hands$/);
     assert.equal(
-      (await charBoxes.nth(0).innerText()).trim(),
+      await readBlockLines(charBoxes.nth(0)),
       "1girl, school uniform",
     );
     // Clean up injected synthetic character box and restore draft before subsequent reconnect check
@@ -918,7 +988,7 @@ try {
     );
     assert.equal(
       await panel.getByLabel("主体提示词", { exact: true }).inputValue(),
-      "from above, dynamic angle, silver hair, red eyes",
+      "from above, dynamic angle,\nsilver hair,\nred eyes",
     );
     assert.equal(
       await panel.getByPlaceholder("角色提示词").first().inputValue(),
@@ -929,9 +999,35 @@ try {
       "extra fingers",
     );
     await press("取消编辑");
+    // Verify preset list compact view, pinning, and group filtering with many presets
+    await panel.getByRole("button", { name: "整套预设" }).click();
+    for (let idx = 1; idx <= 6; idx++) {
+      await send("save", {
+        owner: u.owner,
+        p: {
+          ...second,
+          id: crypto.randomUUID(),
+          rev: crypto.randomUUID(),
+          history: [],
+          name: `批量预设 ${idx}`,
+          group: idx <= 2 ? "常用组" : "实验组",
+          pinned: idx === 5,
+        },
+      });
+    }
+    await panel.reload();
+    await panel.locator(".preset-compact-list").waitFor();
+    const compactTitles = await panel
+      .locator(".preset-row-title")
+      .allTextContents();
+    assert.equal(compactTitles[0], "批量预设 5"); // pinned item stays on top
+    const groupBar = panel.getByRole("tablist", { name: "预设分组筛选" });
+    await groupBar.getByRole("button", { name: /常用组/ }).click();
+    assert.equal(await panel.locator(".preset-row-card").count(), 2);
+    await groupBar.getByRole("button", { name: /全部/ }).click();
     await press("用量");
     console.log(
-      "modular prompt snippets (base + character), multi-select assembly and preset conversion OK",
+      "modular prompt snippets (custom tags, newline assembly without ProseMirror gap inflation), preset compact/pin/group OK",
     );
     // A fresh site page can identify the signed-in account without replacing
     // an editor that was already open when the extension was installed.

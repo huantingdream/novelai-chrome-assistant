@@ -3,7 +3,7 @@ import { SnippetWorkbench } from "./snippets-ui.tsx";
 import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
 import { LocalSettings, Tasks } from "./archive-ui.tsx";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Sparkles,
@@ -15,6 +15,7 @@ import {
   Blocks,
   Settings2,
   ChevronRight,
+  ChevronDown,
   Pencil,
   Trash2,
   ArrowDownToLine,
@@ -26,6 +27,10 @@ import {
   Copy,
   ChevronLeft,
   Search,
+  Star,
+  List,
+  LayoutGrid,
+  ArrowUpDown,
 } from "lucide-react";
 import { api, page, type State } from "./client.ts";
 import {
@@ -157,11 +162,13 @@ type Draft = Preset & { imported?: boolean };
 function Editor({
   init,
   state,
+  groups,
   close,
   run,
 }: {
   init: Draft;
   state: State;
+  groups: string[];
   close: () => void;
   run: Run;
 }) {
@@ -237,6 +244,34 @@ function Editor({
                 </option>
               ))}
             </select>
+          </label>
+        </div>
+        <div className="cols">
+          <label>
+            预设分组（可选）
+            <input
+              list="nai-preset-groups"
+              value={p.group ?? ""}
+              maxLength={40}
+              placeholder="如 日常 / 厚涂 / 二次元"
+              onChange={(e) => set({ ...p, group: e.target.value })}
+            />
+            <datalist id="nai-preset-groups">
+              {groups.map((g) => (
+                <option key={g} value={g} />
+              ))}
+            </datalist>
+          </label>
+          <label
+            className="row"
+            style={{ alignSelf: "end", margin: "10px 0 16px" }}
+          >
+            <input
+              type="checkbox"
+              checked={!!p.pinned}
+              onChange={(e) => set({ ...p, pinned: e.target.checked })}
+            />
+            置顶此预设
           </label>
         </div>
         <small>
@@ -558,6 +593,27 @@ function quickMeterLabel(state: State) {
     : "账号 " + state.owner.slice(0, 6);
 }
 
+const PRESET_VIEW_KEY = "nai-preset-view";
+const PRESET_SORT_KEY = "nai-preset-sort";
+
+function loadPref<T extends string>(
+  key: string,
+  allowed: readonly T[],
+): T | null {
+  try {
+    const v = localStorage.getItem(key);
+    return v && (allowed as readonly string[]).includes(v) ? (v as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function savePref(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {}
+}
+
 function App() {
   const [state, setState] = useState<State>(),
     [editing, setEdit] = useState<Draft>(),
@@ -565,6 +621,14 @@ function App() {
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
     [presetView, setPresetView] = useState<"presets" | "snippets">("presets"),
     [query, setQuery] = useState(""),
+    [activeGroup, setActiveGroup] = useState<string>("all"),
+    [savedView, setSavedView] = useState<"compact" | "cards" | null>(() =>
+      loadPref(PRESET_VIEW_KEY, ["compact", "cards"] as const),
+    ),
+    [sortBy, setSortBy] = useState<"recent" | "name">(
+      () => loadPref(PRESET_SORT_KEY, ["recent", "name"] as const) ?? "recent",
+    ),
+    [expandedId, setExpandedId] = useState<string>(""),
     [busy, setBusy] = useState(false);
   const refresh = async () => setState(await api("state"));
   useEffect(() => {
@@ -592,7 +656,37 @@ function App() {
   }, [toast]);
   useEffect(() => {
     setEdit(undefined);
+    setActiveGroup("all");
+    setExpandedId("");
   }, [state?.owner]);
+  const items: Preset[] = state?.items ?? [];
+  const groups = useMemo(() => {
+    const seen = new Set<string>();
+    for (const p of items) {
+      const g = p.group?.trim();
+      if (g) seen.add(g);
+    }
+    return Array.from(seen);
+  }, [items]);
+  const pinnedCount = useMemo(
+    () => items.filter((p) => p.pinned).length,
+    [items],
+  );
+  const ungroupedCount = useMemo(
+    () => items.filter((p) => !p.group?.trim()).length,
+    [items],
+  );
+  useEffect(() => {
+    if (
+      activeGroup !== "all" &&
+      activeGroup !== "__pinned__" &&
+      activeGroup !== "__ungrouped__" &&
+      !groups.includes(activeGroup)
+    )
+      setActiveGroup("all");
+    if (activeGroup === "__pinned__" && pinnedCount === 0)
+      setActiveGroup("all");
+  }, [activeGroup, groups, pinnedCount]);
   const run: Run = async (fn) => {
     setBusy(true);
     try {
@@ -609,19 +703,63 @@ function App() {
     return (
       <main className="loading-screen">{toast || "正在打开绘图助手…"}</main>
     );
-  const { items, owner, selected } = state;
+  const { owner, selected } = state;
   const pendingTasks =
     (state.conflicts?.length || 0) +
     (state.jobs?.filter((j: any) => j.state !== "done").length || 0);
+  const effectiveView: "compact" | "cards" =
+    savedView ?? (items.length >= 6 ? "compact" : "cards");
+  const toggleView = () => {
+    const next = effectiveView === "compact" ? "cards" : "compact";
+    setSavedView(next);
+    savePref(PRESET_VIEW_KEY, next);
+  };
+  const toggleSort = () => {
+    const next = sortBy === "recent" ? "name" : "recent";
+    setSortBy(next);
+    savePref(PRESET_SORT_KEY, next);
+  };
+  const togglePin = (p: Preset) =>
+    run(async () => {
+      await api("save", {
+        owner,
+        p: { ...p, pinned: !p.pinned },
+      });
+      return p.pinned ? `已取消置顶「${p.name}」` : `已置顶「${p.name}」`;
+    });
   const q = query.trim().toLowerCase();
-  const visibleItems = q
-    ? items.filter((p) =>
-        [p.name, p.values.style, p.values.prompt, p.values.quality]
-          .join(" ")
-          .toLowerCase()
-          .includes(q),
+  const visibleItems = items
+    .filter((p) => {
+      if (activeGroup === "__pinned__" && !p.pinned) return false;
+      if (activeGroup === "__ungrouped__" && p.group?.trim()) return false;
+      if (
+        activeGroup !== "all" &&
+        activeGroup !== "__pinned__" &&
+        activeGroup !== "__ungrouped__" &&
+        p.group?.trim() !== activeGroup
       )
-    : items;
+        return false;
+      if (!q) return true;
+      return [
+        p.name,
+        p.group,
+        p.values.style,
+        p.values.prompt,
+        p.values.quality,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    })
+    .sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff) return pinDiff;
+      if (sortBy === "name") return a.name.localeCompare(b.name, "zh-CN");
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
+  const selectedPreset = items.find((p) => p.id === selected);
+  const showGroupBar = groups.length > 0 || pinnedCount > 0;
   const apply = (p: Preset | null, partial = false) =>
     run(async () => {
       const errors = await page("apply", { p, owner, partial });
@@ -677,6 +815,7 @@ function App() {
         {editing ? (
           <Editor
             init={editing}
+            groups={groups}
             close={() => setEdit(undefined)}
             run={run}
             state={state}
@@ -744,6 +883,46 @@ function App() {
                         我的预设 <em>{items.length}</em>
                       </h2>
                       <span className="spacer" />
+                      {items.length > 0 && (
+                        <>
+                          <button
+                            className="icon"
+                            aria-label={
+                              effectiveView === "compact"
+                                ? "切换为卡片视图"
+                                : "切换为紧凑列表"
+                            }
+                            title={
+                              effectiveView === "compact"
+                                ? "切换为卡片视图"
+                                : "切换为紧凑列表（少下拉）"
+                            }
+                            onClick={toggleView}
+                          >
+                            {effectiveView === "compact" ? (
+                              <LayoutGrid />
+                            ) : (
+                              <List />
+                            )}
+                          </button>
+                          <button
+                            className="icon"
+                            aria-label={
+                              sortBy === "recent"
+                                ? "按名称排序"
+                                : "按最近更新排序"
+                            }
+                            title={
+                              sortBy === "recent"
+                                ? "当前：最近更新（点按名称排序）"
+                                : "当前：名称排序（点按最近更新）"
+                            }
+                            onClick={toggleSort}
+                          >
+                            <ArrowUpDown />
+                          </button>
+                        </>
+                      )}
                       <button
                         className="icon"
                         title="新建空白预设"
@@ -768,12 +947,29 @@ function App() {
                         从页面保存
                       </button>
                     </div>
+                    {selectedPreset && items.length >= 4 && (
+                      <div className="active-preset-bar">
+                        <span className="status-dot online" />
+                        <span className="grow active-preset-name">
+                          当前启用：<b>{selectedPreset.name}</b>
+                        </span>
+                        <button
+                          className="link"
+                          onClick={() => apply(selectedPreset)}
+                        >
+                          重用
+                        </button>
+                        <button className="link" onClick={() => apply(null)}>
+                          停用
+                        </button>
+                      </div>
+                    )}
                     {items.length >= 3 && (
                       <div className="search-box">
                         <Search />
                         <input
                           aria-label="搜索预设"
-                          placeholder="搜索预设名称或提示词…"
+                          placeholder="搜索预设名称、分组或提示词…"
                           value={query}
                           onChange={(e) => setQuery(e.target.value)}
                         />
@@ -784,6 +980,56 @@ function App() {
                             onClick={() => setQuery("")}
                           >
                             <X />
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {showGroupBar && (
+                      <div
+                        className="filter-bar"
+                        role="tablist"
+                        aria-label="预设分组筛选"
+                      >
+                        <button
+                          className={
+                            "pill-tab" + (activeGroup === "all" ? " on" : "")
+                          }
+                          onClick={() => setActiveGroup("all")}
+                        >
+                          全部 ({items.length})
+                        </button>
+                        {pinnedCount > 0 && (
+                          <button
+                            className={
+                              "pill-tab" +
+                              (activeGroup === "__pinned__" ? " on" : "")
+                            }
+                            onClick={() => setActiveGroup("__pinned__")}
+                          >
+                            已置顶 ({pinnedCount})
+                          </button>
+                        )}
+                        {groups.map((g) => (
+                          <button
+                            key={g}
+                            className={
+                              "pill-tab" + (activeGroup === g ? " on" : "")
+                            }
+                            onClick={() => setActiveGroup(g)}
+                          >
+                            {g} (
+                            {items.filter((p) => p.group?.trim() === g).length})
+                          </button>
+                        ))}
+                        {groups.length > 0 && ungroupedCount > 0 && (
+                          <button
+                            className={
+                              "pill-tab" +
+                              (activeGroup === "__ungrouped__" ? " on" : "")
+                            }
+                            onClick={() => setActiveGroup("__ungrouped__")}
+                          >
+                            未分组 ({ungroupedCount})
                           </button>
                         )}
                       </div>
@@ -805,129 +1051,338 @@ function App() {
                     )}
                     {!!items.length && !visibleItems.length && (
                       <section className="empty">
-                        <p>未找到匹配「{query}」的预设</p>
-                        <button onClick={() => setQuery("")}>
+                        <p>
+                          {query
+                            ? `未找到匹配「${query}」的预设`
+                            : "该分组下暂无预设"}
+                        </p>
+                        <button
+                          onClick={() => {
+                            setQuery("");
+                            setActiveGroup("all");
+                          }}
+                        >
                           显示全部预设
                         </button>
                       </section>
                     )}
-                    {visibleItems.map((p, i) => {
-                      const isSelected = selected === p.id;
-                      return (
-                        <section
-                          className={"preset" + (isSelected ? " selected" : "")}
-                          key={p.id}
-                        >
-                          <div className="row">
-                            <span className={"badge b" + (i % 3)}>
-                              <SlidersHorizontal />
-                            </span>
-                            <div className="grow">
-                              <strong>{p.name}</strong>
-                              <div className="preset-meta">
-                                {isSelected && (
-                                  <span className="tag-pill mint">已启用</span>
-                                )}
-                                <span className="tag-pill">
-                                  {modes[p.mode]}
-                                </span>
-                                <span className="tag-pill">
-                                  {p.apply.length} 项
-                                </span>
-                                {p.archive && (
-                                  <span className="tag-pill blue">
-                                    独立归档
+                    {effectiveView === "compact" && visibleItems.length > 0 ? (
+                      <div className="preset-compact-list">
+                        {visibleItems.map((p) => {
+                          const isSelected = selected === p.id;
+                          const isOpen = expandedId === p.id;
+                          return (
+                            <div
+                              key={p.id}
+                              className={
+                                "preset-row-card" +
+                                (isSelected ? " selected" : "") +
+                                (isOpen ? " open" : "")
+                              }
+                            >
+                              <div className="preset-row-head">
+                                <button
+                                  className={
+                                    "icon pin-btn" + (p.pinned ? " pinned" : "")
+                                  }
+                                  aria-label={
+                                    (p.pinned ? "取消置顶 " : "置顶 ") + p.name
+                                  }
+                                  title={p.pinned ? "取消置顶" : "置顶常用预设"}
+                                  onClick={() => togglePin(p)}
+                                >
+                                  <Star />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="preset-row-trigger"
+                                  aria-expanded={isOpen}
+                                  title={[
+                                    p.name,
+                                    p.group && `分组：${p.group}`,
+                                    modes[p.mode],
+                                    `${p.apply.length} 项`,
+                                    lifetime(p),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                  onClick={() =>
+                                    setExpandedId(isOpen ? "" : p.id)
+                                  }
+                                >
+                                  <span className="preset-row-title">
+                                    {p.name}
                                   </span>
-                                )}
-                                {p.updatedAt && (
-                                  <span
-                                    className="tag-pill"
-                                    title={lifetime(p)}
-                                  >
-                                    {stamp(p.updatedAt)}
+                                  <span className="preset-row-tags">
+                                    {isSelected && (
+                                      <span className="tag-pill mint">
+                                        已启用
+                                      </span>
+                                    )}
+                                    {p.group && (
+                                      <span className="tag-pill blue">
+                                        {p.group}
+                                      </span>
+                                    )}
+                                    <span className="tag-pill">
+                                      {p.apply.length} 项
+                                    </span>
                                   </span>
-                                )}
+                                </button>
+                                <button
+                                  className={
+                                    "compact-apply " +
+                                    (isSelected ? "primary" : "tonal")
+                                  }
+                                  onClick={() => apply(p)}
+                                >
+                                  {isSelected ? "重用" : "应用"}
+                                </button>
+                                <button
+                                  className="icon"
+                                  aria-label={
+                                    (isOpen ? "收起 " : "展开 ") + p.name
+                                  }
+                                  onClick={() =>
+                                    setExpandedId(isOpen ? "" : p.id)
+                                  }
+                                >
+                                  {isOpen ? <ChevronDown /> : <ChevronRight />}
+                                </button>
+                              </div>
+                              {isOpen && (
+                                <div className="preset-row-body">
+                                  <div className="preset-meta">
+                                    <span className="tag-pill">
+                                      {modes[p.mode]}
+                                    </span>
+                                    {p.archive && (
+                                      <span className="tag-pill blue">
+                                        独立归档
+                                      </span>
+                                    )}
+                                    {p.updatedAt && (
+                                      <span
+                                        className="tag-pill"
+                                        title={lifetime(p)}
+                                      >
+                                        {stamp(p.updatedAt)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="preset-snippet">
+                                    {[
+                                      p.values.style,
+                                      p.values.prompt,
+                                      p.values.quality,
+                                    ]
+                                      .filter(Boolean)
+                                      .join(",\n") ||
+                                      p.apply.map((k) => labels[k]).join(" · ")}
+                                  </div>
+                                  <div className="row wrap">
+                                    <button onClick={() => setEdit(p)}>
+                                      <Pencil />
+                                      编辑
+                                    </button>
+                                    <button
+                                      onClick={() =>
+                                        setEdit({
+                                          ...p,
+                                          id: uid(),
+                                          rev: uid(),
+                                          history: [],
+                                          pinned: undefined,
+                                          createdAt: undefined,
+                                          updatedAt: undefined,
+                                          name: p.name + " 副本",
+                                        })
+                                      }
+                                    >
+                                      <Copy />
+                                      复制
+                                    </button>
+                                    {isSelected && (
+                                      <button
+                                        className="link"
+                                        onClick={() => apply(null)}
+                                      >
+                                        停用
+                                      </button>
+                                    )}
+                                    <span className="spacer" />
+                                    <button
+                                      className="icon danger"
+                                      title="删除"
+                                      onClick={() => {
+                                        if (confirm("删除「" + p.name + "」？"))
+                                          run(async () => {
+                                            await api("save", {
+                                              owner,
+                                              p: { ...p, deleted: true },
+                                            });
+                                          });
+                                      }}
+                                    >
+                                      <Trash2 />
+                                    </button>
+                                  </div>
+                                  <FieldChoice
+                                    key={p.rev}
+                                    p={p}
+                                    submit={(chosen) => apply(chosen, true)}
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      visibleItems.map((p, i) => {
+                        const isSelected = selected === p.id;
+                        return (
+                          <section
+                            className={
+                              "preset" + (isSelected ? " selected" : "")
+                            }
+                            key={p.id}
+                          >
+                            <div className="row">
+                              <span className={"badge b" + (i % 3)}>
+                                <SlidersHorizontal />
+                              </span>
+                              <div className="grow">
+                                <strong>{p.name}</strong>
+                                <div className="preset-meta">
+                                  {isSelected && (
+                                    <span className="tag-pill mint">
+                                      已启用
+                                    </span>
+                                  )}
+                                  {p.group && (
+                                    <span className="tag-pill blue">
+                                      {p.group}
+                                    </span>
+                                  )}
+                                  <span className="tag-pill">
+                                    {modes[p.mode]}
+                                  </span>
+                                  <span className="tag-pill">
+                                    {p.apply.length} 项
+                                  </span>
+                                  {p.archive && (
+                                    <span className="tag-pill blue">
+                                      独立归档
+                                    </span>
+                                  )}
+                                  {p.updatedAt && (
+                                    <span
+                                      className="tag-pill"
+                                      title={lifetime(p)}
+                                    >
+                                      {stamp(p.updatedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="preset-actions">
+                                <button
+                                  className={
+                                    "icon pin-btn" + (p.pinned ? " pinned" : "")
+                                  }
+                                  aria-label={
+                                    (p.pinned ? "取消置顶 " : "置顶 ") + p.name
+                                  }
+                                  title={p.pinned ? "取消置顶" : "置顶常用预设"}
+                                  onClick={() => togglePin(p)}
+                                >
+                                  <Star />
+                                </button>
+                                <button
+                                  className="icon"
+                                  title="编辑"
+                                  onClick={() => setEdit(p)}
+                                >
+                                  <Pencil />
+                                </button>
+                                <button
+                                  className="icon"
+                                  title="复制"
+                                  onClick={() =>
+                                    setEdit({
+                                      ...p,
+                                      id: uid(),
+                                      rev: uid(),
+                                      history: [],
+                                      pinned: undefined,
+                                      createdAt: undefined,
+                                      updatedAt: undefined,
+                                      name: p.name + " 副本",
+                                    })
+                                  }
+                                >
+                                  <Copy />
+                                </button>
+                                <button
+                                  className="icon danger"
+                                  title="删除"
+                                  onClick={() => {
+                                    if (confirm("删除「" + p.name + "」？"))
+                                      run(async () => {
+                                        await api("save", {
+                                          owner,
+                                          p: { ...p, deleted: true },
+                                        });
+                                      });
+                                  }}
+                                >
+                                  <Trash2 />
+                                </button>
                               </div>
                             </div>
-                            <div className="preset-actions">
+                            <div className="preset-snippet">
+                              {[
+                                p.values.style,
+                                p.values.prompt,
+                                p.values.quality,
+                              ]
+                                .filter(Boolean)
+                                .join(",\n") ||
+                                p.apply.map((k) => labels[k]).join(" · ")}
+                            </div>
+                            <div className="row">
+                              <small>
+                                {p.archive
+                                  ? "保存至独立目标"
+                                  : "跟随全局归档规则"}
+                              </small>
+                              <span className="spacer" />
+                              {isSelected && (
+                                <button
+                                  className="link"
+                                  onClick={() => apply(null)}
+                                >
+                                  停用
+                                </button>
+                              )}
                               <button
-                                className="icon"
-                                title="编辑"
-                                onClick={() => setEdit(p)}
+                                className={isSelected ? "primary" : "tonal"}
+                                onClick={() => apply(p)}
                               >
-                                <Pencil />
-                              </button>
-                              <button
-                                className="icon"
-                                title="复制"
-                                onClick={() =>
-                                  setEdit({
-                                    ...p,
-                                    id: uid(),
-                                    rev: uid(),
-                                    history: [],
-                                    createdAt: undefined,
-                                    updatedAt: undefined,
-                                    name: p.name + " 副本",
-                                  })
-                                }
-                              >
-                                <Copy />
-                              </button>
-                              <button
-                                className="icon danger"
-                                title="删除"
-                                onClick={() => {
-                                  if (confirm("删除「" + p.name + "」？"))
-                                    run(async () => {
-                                      await api("save", {
-                                        owner,
-                                        p: { ...p, deleted: true },
-                                      });
-                                    });
-                                }}
-                              >
-                                <Trash2 />
+                                {isSelected ? "重新应用" : "应用"}
+                                <ChevronRight />
                               </button>
                             </div>
-                          </div>
-                          <div className="preset-snippet">
-                            {[p.values.style, p.values.prompt, p.values.quality]
-                              .filter(Boolean)
-                              .join(", ") ||
-                              p.apply.map((k) => labels[k]).join(" · ")}
-                          </div>
-                          <div className="row">
-                            <small>
-                              {p.archive
-                                ? "保存至独立目标"
-                                : "跟随全局归档规则"}
-                            </small>
-                            <span className="spacer" />
-                            {isSelected && (
-                              <button
-                                className="link"
-                                onClick={() => apply(null)}
-                              >
-                                停用
-                              </button>
-                            )}
-                            <button
-                              className={isSelected ? "primary" : "tonal"}
-                              onClick={() => apply(p)}
-                            >
-                              {isSelected ? "重新应用" : "应用"}
-                              <ChevronRight />
-                            </button>
-                          </div>
-                          <FieldChoice
-                            key={p.rev}
-                            p={p}
-                            submit={(chosen) => apply(chosen, true)}
-                          />
-                        </section>
-                      );
-                    })}
+                            <FieldChoice
+                              key={p.rev}
+                              p={p}
+                              submit={(chosen) => apply(chosen, true)}
+                            />
+                          </section>
+                        );
+                      })
+                    )}
                     {state.settings.archive.dest.length > 0 &&
                       !state.settings.archive.dest.some(
                         (k) => readyTargets(state)[k],

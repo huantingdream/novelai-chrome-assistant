@@ -5,6 +5,7 @@ import {
   assembleSnippets,
   freshSnippet,
   mergePromptText,
+  normalizePromptLines,
   presetFromAssembly,
 } from "../src/snippets.ts";
 import { defaults, change, type Snippet } from "../src/model.ts";
@@ -47,7 +48,7 @@ function makeSnippet(
   };
 }
 
-test("multi-select assembly keeps order, splits positive/negative, and cleans punctuation", () => {
+test("multi-select assembly keeps order, splits targets, and starts each fragment on a new line", () => {
   const style = makeSnippet("水彩", "画风", " watercolor, painterly, ");
   const angle = makeSnippet("俯视", "视角", ", from above, dynamic angle");
   const hair = makeSnippet("银发", "外貌", "silver hair");
@@ -66,7 +67,7 @@ test("multi-select assembly keeps order, splits positive/negative, and cleans pu
   );
   assert.equal(
     first.positive,
-    "watercolor, painterly, silver hair, red eyes, from above, dynamic angle",
+    "watercolor, painterly,\nsilver hair,\nred eyes,\nfrom above, dynamic angle",
   );
   assert.equal(first.negative, "lowres, bad hands");
 
@@ -74,12 +75,12 @@ test("multi-select assembly keeps order, splits positive/negative, and cleans pu
   const reordered = assembleSnippets([angle.id, style.id], all);
   assert.equal(
     reordered.positive,
-    "from above, dynamic angle, watercolor, painterly",
+    "from above, dynamic angle,\nwatercolor, painterly",
   );
   assert.equal(reordered.negative, "");
 });
 
-test("mergePromptText supports replace and append without clobbering untouched slots", () => {
+test("mergePromptText appends on next line and collapses repeated blank lines or nbsp", () => {
   assert.equal(
     mergePromptText("existing draft", "", "replace"),
     "existing draft",
@@ -90,9 +91,20 @@ test("mergePromptText supports replace and append without clobbering untouched s
   );
   assert.equal(
     mergePromptText("existing draft, ", "from above, ", "append"),
-    "existing draft, from above",
+    "existing draft,\nfrom above",
   );
   assert.equal(mergePromptText("", "silver hair", "append"), "silver hair");
+
+  // Repeated appends with polluted blank lines / spaces never snowball
+  let text = "line1,  \n\n\n  \u00a0line2  \n\n";
+  text = mergePromptText(text, "line3,", "append");
+  assert.equal(text, "line1,\nline2,\nline3");
+  text = mergePromptText(text + "\n\n\n", "  line4  ", "append");
+  assert.equal(text, "line1,\nline2,\nline3,\nline4");
+  assert.equal(
+    normalizePromptLines("a,\r\n\r\n  b \u00a0\r\n\r\nc"),
+    "a,\nb\nc",
+  );
 });
 
 test("presetFromAssembly routes style, quality, prompt, negative, and character prompts cleanly", () => {
@@ -117,7 +129,7 @@ test("presetFromAssembly routes style, quality, prompt, negative, and character 
     [style.id, pose.id, qual.id, uc.id, charPos.id, charPose.id, charUc.id],
     [style, qual, pose, uc, charPos, charPose, charUc],
   );
-  assert.equal(assembled.character, "1girl, silver hair, gentle smile");
+  assert.equal(assembled.character, "1girl, silver hair,\ngentle smile");
   assert.equal(assembled.characterNegative, "mutated hands");
   const draft = presetFromAssembly(assembled);
   assert.equal(draft.values.style, "impasto, painterly");
@@ -127,7 +139,7 @@ test("presetFromAssembly routes style, quality, prompt, negative, and character 
   assert.equal(draft.values.roles.length, 1);
   assert.equal(
     draft.values.roles[0].prompt,
-    "1girl, silver hair, gentle smile",
+    "1girl, silver hair,\ngentle smile",
   );
   assert.equal(draft.values.roles[0].negative, "mutated hands");
   assert.deepEqual(draft.saved, [
@@ -140,24 +152,49 @@ test("presetFromAssembly routes style, quality, prompt, negative, and character 
   ]);
 });
 
-test("custom categories, renaming, and optimistic locking in db helpers", () => {
+test("custom-only tags inherit legacy saved snippets without injecting unused builtins", () => {
+  // Fresh empty user has no hardcoded duplicate categories
+  assert.deepEqual(allCategories([], undefined), []);
+
+  // Legacy saved snippets (stored without settings.snippetCategories) become custom tags automatically
   const u = makeUser();
-  saveSnippetCategories(u, [{ name: "光影", target: "positive" }]);
+  const legacyStyle = makeSnippet("水彩", "画风", "watercolor");
+  const legacyChar = makeSnippet(
+    "银发",
+    "人物词",
+    "1girl, silver hair",
+    "character",
+  );
+  saveSnippet(u, legacyStyle);
+  saveSnippet(u, legacyChar);
+  const inherited = allCategories(u.snippets!, u.settings.snippetCategories);
+  assert.deepEqual(
+    inherited.map((c) => c.name),
+    ["人物词", "画风"],
+  );
+
+  // Legacy inherited tag can be renamed & target updated like any custom tag
+  renameSnippetCategory(u, "画风", "我的画风", "positive");
+  assert.equal(
+    u.snippets!.find((s) => s.id === legacyStyle.id)?.category,
+    "我的画风",
+  );
+  assert.ok(u.settings.snippetCategories?.some((c) => c.name === "我的画风"));
+  assert.ok(!u.settings.snippetCategories?.some((c) => c.name === "画风"));
+
+  // Explicit custom categories, optimistic locking, and merge-on-rename
+  saveSnippetCategories(u, [
+    { name: "光影", target: "positive" },
+    { name: "氛围光影", target: "positive" },
+  ]);
   const s = makeSnippet("夕阳", "光影", "golden hour, rim light");
   saveSnippet(u, s);
-  assert.equal(u.snippets?.length, 1);
-  assert.ok(u.snippets![0].createdAt);
-  assert.ok(u.snippets![0].updatedAt);
-
-  // Stale rev rejected
   assert.throws(() => saveSnippet(u, { ...s, content: "changed" }), /已更新/);
 
-  // Rename migrates snippets and custom category list
   renameSnippetCategory(u, "光影", "氛围光影");
-  assert.equal(u.snippets![0].category, "氛围光影");
-  assert.equal(u.settings.snippetCategories?.[0].name, "氛围光影");
+  assert.equal(u.snippets!.find((x) => x.id === s.id)?.category, "氛围光影");
   const cats = allCategories(u.snippets!, u.settings.snippetCategories);
-  assert.ok(cats.some((c) => c.name === "氛围光影"));
+  assert.equal(cats.filter((c) => c.name === "氛围光影").length, 1);
   assert.ok(!cats.some((c) => c.name === "光影"));
 });
 

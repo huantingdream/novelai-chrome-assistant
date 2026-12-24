@@ -5,12 +5,14 @@ import {
   prefs,
   snapshot,
   snippetCategory,
+  snippetTarget,
   type Preset,
   type Prefs,
   type Snippet,
   type SnippetCategory,
+  type SnippetTarget,
 } from "./model.ts";
-import { sanitizeSnippet } from "./snippets.ts";
+import { allCategories, sanitizeSnippet } from "./snippets.ts";
 import type { Meter } from "./wire.ts";
 export const db =
   typeof indexedDB !== "undefined"
@@ -134,24 +136,49 @@ export function renameSnippetCategory(
   u: User,
   oldName: string,
   newName: string,
+  nextTarget?: SnippetTarget,
 ) {
   const from = oldName.trim(),
     to = newName.trim();
-  if (!from || !to) throw Error("请填写分类名称");
-  if (to.length > 40) throw Error("分类名称最多 40 个字");
-  if (from === to) return;
+  if (!from || !to) throw Error("请填写标签名称");
+  if (to.length > 40) throw Error("标签名称最多 40 个字");
+  const validTarget = nextTarget ? snippetTarget.parse(nextTarget) : undefined;
+  if (from === to && !validTarget) return;
   const now = Date.now();
-  u.snippets = (u.snippets ?? []).map((s) =>
-    !s.deleted && s.category === from
-      ? change({ ...s, category: to, updatedAt: now })
-      : s,
-  );
-  if (u.settings.snippetCategories?.length) {
-    const mapped = u.settings.snippetCategories.map((c) =>
-      c.name === from ? { ...c, name: to } : c,
+  if (from !== to) {
+    u.snippets = (u.snippets ?? []).map((s) =>
+      !s.deleted && s.category === from
+        ? change({ ...s, category: to, updatedAt: now })
+        : s,
     );
-    saveSnippetCategories(u, mapped);
   }
+  const base = allCategories(u.snippets ?? [], u.settings.snippetCategories);
+  const existing = u.settings.snippetCategories ?? [];
+  const hadExplicit = existing.some((c) => c.name === from);
+  const source = hadExplicit ? existing : base;
+  const mapped: SnippetCategory[] = [];
+  const seen = new Set<string>();
+  for (const c of source) {
+    const next =
+      c.name === from ? { name: to, target: validTarget ?? c.target } : c;
+    if (seen.has(next.name)) {
+      if (c.name === from && validTarget) {
+        const idx = mapped.findIndex((x) => x.name === next.name);
+        if (idx >= 0) mapped[idx] = { ...mapped[idx], target: validTarget };
+      }
+      continue;
+    }
+    seen.add(next.name);
+    mapped.push(next);
+  }
+  if (!seen.has(to)) {
+    const fallbackTarget =
+      validTarget ??
+      (u.snippets ?? []).find((s) => !s.deleted && s.category === to)?.target ??
+      "positive";
+    mapped.push({ name: to, target: fallbackTarget });
+  }
+  saveSnippetCategories(u, mapped);
 }
 export function configure(u: User, input: Prefs) {
   const p = prefs.parse(input);

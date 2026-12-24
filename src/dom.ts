@@ -1,7 +1,7 @@
 import { parseTrial } from "./trial.ts";
 import { blank, labels, type Preset, type Fields, type Key } from "./model.ts";
 import { compose, type Last } from "./compose.ts";
-import { mergePromptText } from "./snippets.ts";
+import { mergePromptText, normalizePromptLines } from "./snippets.ts";
 const sleep = (ms = 80) => new Promise((r) => setTimeout(r, ms));
 const many = (s: string, root: ParentNode = document) =>
   Array.from(root.querySelectorAll<HTMLElement>(s));
@@ -9,10 +9,72 @@ const shown = (el: HTMLElement) =>
   !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) &&
   getComputedStyle(el).visibility !== "hidden";
 const first = (s: string) => many(s).find(shown);
-const value = (el?: HTMLElement | null) =>
-  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
-    ? el.value
-    : el?.innerText?.trim() || el?.textContent?.trim() || "";
+const BLOCK_TAGS = new Set([
+  "P",
+  "DIV",
+  "LI",
+  "BLOCKQUOTE",
+  "PRE",
+  "H1",
+  "H2",
+  "H3",
+  "H4",
+  "H5",
+  "H6",
+]);
+function readEditableNode(el: HTMLElement): string {
+  const lines: string[] = [];
+  let inline = "";
+  let hasInline = false;
+  const flushInline = () => {
+    if (hasInline) {
+      lines.push(inline);
+      inline = "";
+      hasInline = false;
+    }
+  };
+  const walkInline = (node: Node, container: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = (node.nodeValue || "")
+        .replace(/\u00a0/g, " ")
+        .replace(/[\u200b\ufeff]/g, "");
+      inline += txt;
+      hasInline = true;
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const elem = node as HTMLElement;
+    if (elem.tagName === "BR") {
+      if (elem.classList.contains("ProseMirror-trailingBreak")) return;
+      // Ignore a trailing placeholder <br> at the end of a block or container.
+      const isTrailing = !elem.nextSibling && elem.parentNode === container;
+      if (isTrailing) return;
+      inline += "\n";
+      hasInline = true;
+      return;
+    }
+    if (BLOCK_TAGS.has(elem.tagName)) {
+      flushInline();
+      lines.push(readEditableNode(elem));
+      return;
+    }
+    for (const child of Array.from(elem.childNodes))
+      walkInline(child, container);
+  };
+  for (const child of Array.from(el.childNodes)) walkInline(child, el);
+  flushInline();
+  return lines.join("\n").replace(/\r\n?/g, "\n");
+}
+const isEditablePrompt = (el?: HTMLElement | null) =>
+  Boolean(el && (el.isContentEditable || el.classList.contains("ProseMirror")));
+const value = (el?: HTMLElement | null) => {
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)
+    return el.value;
+  if (isEditablePrompt(el)) return readEditableNode(el!).trim();
+  return el?.innerText?.trim() || el?.textContent?.trim() || "";
+};
+const samePrompt = (a: string, b: string) =>
+  normalizePromptLines(a) === normalizePromptLines(b);
 const base = () =>
   first(
     '.prompt-input-box-base-prompt .ProseMirror,.prompt-input-box-prompt .ProseMirror,textarea[aria-label="Prompt"]',
@@ -86,6 +148,13 @@ export function quote() {
   const match = label.match(/([\d,]+)\s*Anlas/i);
   return match ? Number(match[1].replace(/,/g, "")) : undefined;
 }
+export function readPageQuote(): { cost?: number; batchSize: number } {
+  const b = generate();
+  const label = value(b);
+  const batchMatch = label.match(/generate\s+(\d+)\s+images?/i);
+  const batchSize = Math.max(1, Number(batchMatch?.[1] || 1));
+  return { cost: quote(), batchSize };
+}
 export function visibleMeter() {
   const total = balance();
   for (const b of many('button,[role="button"]')) {
@@ -123,7 +192,19 @@ function write(el: HTMLElement | undefined, s: string) {
     const sel = window.getSelection()!;
     sel.removeAllRanges();
     sel.addRange(r);
-    document.execCommand(s ? "insertText" : "delete", false, s);
+    if (!s) {
+      document.execCommand("delete", false);
+    } else if (s.includes("\n")) {
+      const lines = s.split("\n");
+      if (lines[0]) document.execCommand("insertText", false, lines[0]);
+      else document.execCommand("delete", false);
+      for (let i = 1; i < lines.length; i++) {
+        document.execCommand("insertParagraph", false);
+        if (lines[i]) document.execCommand("insertText", false, lines[i]);
+      }
+    } else {
+      document.execCommand("insertText", false, s);
+    }
     el.blur();
   }
   return true;
@@ -451,22 +532,18 @@ export async function apply(p: Preset, ask = false) {
   if (
     last &&
     (has("prompt") || has("style") || has("quality")) &&
-    read.prompt.trim() !== last.output.trim()
+    !samePrompt(read.prompt, last.output)
   )
     errors.add("正向词");
-  if (has("negative") && read.negative.trim() !== f.negative.trim())
+  if (has("negative") && !samePrompt(read.negative, f.negative))
     errors.add(labels.negative);
   for (const k of numbers)
     if (has(k) && f[k] !== read[k]) errors.add(labels[k]);
   for (const [i, r] of read.roles.entries()) {
     const expected = f.roles[i];
-    if (expected && has("roles") && r.prompt.trim() !== expected.prompt.trim())
+    if (expected && has("roles") && !samePrompt(r.prompt, expected.prompt))
       errors.add(labels.roles);
-    if (
-      expected &&
-      has("roleUC") &&
-      r.negative.trim() !== expected.negative.trim()
-    )
+    if (expected && has("roleUC") && !samePrompt(r.negative, expected.negative))
       errors.add(labels.roleUC);
   }
   if (errors.size && ask)
@@ -560,17 +637,20 @@ export async function applyPromptParts(parts: {
   if (wantPos !== undefined || wantNeg !== undefined || targetIdx >= 0) {
     await sleep(targetIdx >= 0 ? 280 : 100);
     const read = await capture(false);
-    if (wantPos !== undefined && read.prompt.trim() !== wantPos.trim())
+    if (wantPos !== undefined && !samePrompt(read.prompt, wantPos))
       errors.add("正向词");
-    if (wantNeg !== undefined && read.negative.trim() !== wantNeg.trim())
+    if (wantNeg !== undefined && !samePrompt(read.negative, wantNeg))
       errors.add(labels.negative);
     if (targetIdx >= 0) {
       const r = read.roles[targetIdx];
-      if (wantCharPos !== undefined && r?.prompt.trim() !== wantCharPos.trim())
+      if (
+        wantCharPos !== undefined &&
+        !samePrompt(r?.prompt ?? "", wantCharPos)
+      )
         errors.add("人物正向词");
       if (
         wantCharNeg !== undefined &&
-        r?.negative.trim() !== wantCharNeg.trim()
+        !samePrompt(r?.negative ?? "", wantCharNeg)
       )
         errors.add("人物反向词");
     }

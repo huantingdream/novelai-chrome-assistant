@@ -31,6 +31,8 @@ export function syncData(user: User, entries: Entry[], scope: Scope) {
             values: blank(),
             archive: null,
             layout: undefined,
+            pinned: undefined,
+            group: undefined,
           })
         : snapshot(p),
     );

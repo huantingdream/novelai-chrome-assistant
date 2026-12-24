@@ -78,7 +78,7 @@ test("negative, character and native presets remain separate; unselected text ca
   assert.equal(JSON.stringify(clean).includes("private_tag"), false);
   assert.equal(clean.values.negative, "");
   assert.ok(!preset.safeParse({ ...clean, layout: "private_tag" }).success);
-  assert.equal(compose(clean, blank()).output, "portrait, masterpiece");
+  assert.equal(compose(clean, blank()).output, "portrait,\nmasterpiece");
 });
 test("manual reclassification enables a new field, moves exactly one occurrence and previews edits", () => {
   const p = fromPage({
@@ -92,12 +92,12 @@ test("manual reclassification enables a new field, moves exactly one occurrence 
   assert.ok(moved.saved.includes("style") && moved.apply.includes("style"));
   assert.equal(
     compose(moved, blank()).output,
-    "custom ink, custom ink, island, highres",
+    "custom ink,\ncustom ink, island,\nhighres",
   );
   const edited = editParts(moved, { style: "pixel art" });
   assert.equal(
     compose(edited, blank()).output,
-    "pixel art, custom ink, island, highres",
+    "pixel art,\ncustom ink, island,\nhighres",
   );
   assert.equal(orderedPrompt(edited.values, p.layout), undefined);
 });
@@ -110,15 +110,15 @@ test("applying the original twice, partial switches and fixed-plus-free prompts 
   assert.equal(
     compose({ ...next, apply: ["style"] }, { ...blank(), prompt }, first)
       .output,
-    "ink painting, fox, best quality",
+    "ink painting,\nfox,\nbest quality",
   );
   const combine = { ...p, mode: "combine" as const };
   assert.equal(
     compose(combine, { ...blank(), prompt }).output,
-    "watercolor, fox, best quality",
+    "watercolor,\nfox,\nbest quality",
   );
   assert.equal(
     compose(combine, { ...blank(), prompt: "rain" }).output,
-    "watercolor, fox, rain, best quality",
+    "watercolor,\nfox,\nrain,\nbest quality",
   );
 });

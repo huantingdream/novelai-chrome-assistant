@@ -4,6 +4,7 @@ import { as64, bus, images, isImagePage } from "./wire.ts";
 import {
   visibleMeter,
   quote,
+  readPageQuote,
   ready,
   apply,
   applyPromptParts,
@@ -70,6 +71,7 @@ function install() {
     const handle = async () => {
       if (m.op === "verify") return api("verify");
       if (m.op === "present") return { ready: ready() };
+      if (m.op === "quote") return readPageQuote();
       if (m.op === "ping") {
         await scan(true);
         return { ready: true };

@@ -16,35 +16,27 @@ export const TARGET_LABELS: Record<SnippetTarget, string> = {
   characterNegative: "人物反向",
 };
 
-export const BUILTIN_CATEGORIES: readonly SnippetCategory[] = [
+// Optional one-click starter suggestions; never injected automatically into user tags.
+export const SUGGESTED_CATEGORIES: readonly SnippetCategory[] = [
   { name: "画风", target: "positive" },
-  { name: "视角", target: "positive" },
-  { name: "外貌", target: "positive" },
-  { name: "服装", target: "positive" },
-  { name: "姿势", target: "positive" },
-  { name: "场景", target: "positive" },
+  { name: "主体", target: "positive" },
   { name: "质量词", target: "positive" },
-  { name: "反向词", target: "negative" },
+  { name: "负面词", target: "negative" },
   { name: "人物词", target: "character" },
-  { name: "人物反向", target: "characterNegative" },
+  { name: "人物负面", target: "characterNegative" },
 ];
-
-export const BUILTIN_CATEGORY_NAMES = new Set(
-  BUILTIN_CATEGORIES.map((c) => c.name),
-);
 
 export function defaultTargetForCategory(
   category: string,
   custom?: SnippetCategory[],
 ): SnippetTarget {
-  const builtin = BUILTIN_CATEGORIES.find((c) => c.name === category);
-  if (builtin) return builtin.target;
-  const defined = custom?.find((c) => c.name === category);
+  const clean = category.trim();
+  const defined = custom?.find((c) => c.name === clean);
   if (defined) return defined.target;
-  if (/(?:人物|角色).*(?:反向|负面)|character.*(?:neg|uc)/i.test(category))
+  if (/(?:人物|角色).*(?:反向|负面)|character.*(?:neg|uc)/i.test(clean))
     return "characterNegative";
-  if (/人物|角色|character/i.test(category)) return "character";
-  return /反向|负面|negative|\buc\b/i.test(category) ? "negative" : "positive";
+  if (/人物|角色|character/i.test(clean)) return "character";
+  return /反向|负面|negative|\buc\b/i.test(clean) ? "negative" : "positive";
 }
 
 export function allCategories(
@@ -52,7 +44,6 @@ export function allCategories(
   custom?: SnippetCategory[],
 ): SnippetCategory[] {
   const seen = new Map<string, SnippetCategory>();
-  for (const c of BUILTIN_CATEGORIES) seen.set(c.name, { ...c });
   for (const c of custom ?? []) {
     const name = c.name.trim();
     if (name && !seen.has(name)) seen.set(name, { name, target: c.target });
@@ -66,7 +57,7 @@ export function allCategories(
 }
 
 export function freshSnippet(
-  category = BUILTIN_CATEGORIES[0].name,
+  category = "",
   target?: SnippetTarget,
   custom?: SnippetCategory[],
 ): Snippet {
@@ -87,20 +78,32 @@ export function sanitizeSnippet(input: Snippet): Snippet {
     ...s,
     name: s.name.trim(),
     category: s.category.trim(),
-    content: s.content.trim(),
+    content: normalizePromptLines(s.content),
   };
 }
 
-export function cleanFragment(text: string): string {
+// Normalize line endings, convert non-breaking spaces, trim per-line padding,
+// and remove empty spacer lines so repeated ProseMirror read/writes never grow.
+export function normalizePromptLines(text: string): string {
   return text
-    .trim()
+    .replace(/\r\n?/g, "\n")
+    .replace(/\u00a0/g, " ")
+    .replace(/[\u200b\ufeff]/g, "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+export function cleanFragment(text: string): string {
+  return normalizePromptLines(text)
     .replace(/^[,，、\s]+/, "")
     .replace(/[,，、\s]+$/, "")
     .trim();
 }
 
 export function joinFragments(parts: string[]): string {
-  return parts.map(cleanFragment).filter(Boolean).join(", ");
+  return parts.map(cleanFragment).filter(Boolean).join(",\n");
 }
 
 export function mergePromptText(
@@ -111,9 +114,9 @@ export function mergePromptText(
   const cleanAdd = cleanFragment(addition);
   if (!cleanAdd) return existing;
   if (mode === "replace") return cleanAdd;
-  const cleanOld = existing.trim().replace(/[,，、\s]+$/, "");
+  const cleanOld = normalizePromptLines(existing).replace(/[,，、\s]+$/, "");
   if (!cleanOld) return cleanAdd;
-  return cleanOld + ", " + cleanAdd;
+  return cleanOld + ",\n" + cleanAdd;
 }
 
 export interface AssemblyResult {

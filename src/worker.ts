@@ -149,7 +149,12 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     }
     if (m.op === "renameSnippetCategory") {
       const res = await edit(owner, (u) =>
-        renameSnippetCategory(u, String(m.from ?? ""), String(m.to ?? "")),
+        renameSnippetCategory(
+          u,
+          String(m.from ?? ""),
+          String(m.to ?? ""),
+          m.target || undefined,
+        ),
       );
       scheduleChromeSync();
       return res;
