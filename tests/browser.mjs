@@ -1277,6 +1277,60 @@ try {
       ).trim(),
       /1\.1::watercolor, soft lighting::/,
     );
+
+    // v1.9.0 E2E: In-page Shadow DOM prompt block bar (identify imported blocks, mute, weight, reorder, delete + undo, expand cards)
+    await panel.getByRole("button", { name: "移出 少女主体" }).click();
+    await panel.getByRole("button", { name: "移出 角色负面" }).click();
+    await panel
+      .locator(".assembly-dock")
+      .getByRole("button", { name: "覆盖" })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: "已覆盖填入生图页对应栏位" })
+      .waitFor();
+    await page.bringToFront();
+    const blockHost = page.locator('[data-nai-blocks-slot="positive"]');
+    await blockHost.waitFor();
+    // Playwright pierces open Shadow DOM transparently
+    await blockHost.getByRole("button", { name: "词块 淡彩" }).waitFor();
+    await blockHost.getByRole("button", { name: "词块 银发" }).waitFor();
+    // Mute 银发 -> disappears from ProseMirror while chip stays muted in bar
+    await blockHost.getByRole("button", { name: "静音 银发" }).click();
+    await page.waitForTimeout(150);
+    assert.doesNotMatch(await readBlockLines(prompt), /silver hair/);
+    await blockHost.getByRole("button", { name: "启用 银发" }).click();
+    await page.waitForTimeout(150);
+    assert.match(await readBlockLines(prompt), /silver hair/);
+    // Click 淡彩 chip to open inline inspector, bump weight +0.1 (1.1 -> 1.2)
+    await blockHost.getByRole("button", { name: "词块 淡彩" }).click();
+    await blockHost.getByRole("button", { name: "增加块权重 淡彩" }).click();
+    await page.waitForTimeout(150);
+    assert.match(
+      await readBlockLines(prompt),
+      /1\.2::watercolor, soft lighting::/,
+    );
+    // Delete 淡彩 directly from bar, then click in-page Undo to restore it cleanly
+    await blockHost.getByRole("button", { name: "删除 淡彩" }).click();
+    await page.waitForTimeout(150);
+    assert.doesNotMatch(await readBlockLines(prompt), /watercolor/);
+    await blockHost.getByRole("button", { name: "↩ 撤销" }).click();
+    await page.waitForTimeout(150);
+    assert.match(
+      await readBlockLines(prompt),
+      /1\.2::watercolor, soft lighting::/,
+    );
+    // Toggle expanded card editor mode and back to compact bar
+    await blockHost.getByRole("button", { name: "展开编辑" }).click();
+    await blockHost.getByRole("button", { name: "＋ 新增自由块" }).waitFor();
+    await blockHost.getByRole("button", { name: "紧凑条" }).click();
+    // Restore original draft before subsequent account verify check
+    await prompt.fill("keep this draft");
+    await panel.bringToFront();
+    console.log(
+      "v1.9.0 in-page Shadow DOM prompt blocks (identify, mute, weight, delete/undo, card editor) OK",
+    );
+
     // Verify 320px narrow viewport has zero horizontal overflow
     await panel.setViewportSize({ width: 320, height: 860 });
     assert.equal(

@@ -284,5 +284,13 @@ export interface Form {
   p: Preset | null;
   prefs: Prefs;
   owner: string;
+  snippets?: {
+    id: string;
+    name: string;
+    category: string;
+    subgroup?: string;
+    target: SnippetTarget;
+    content: string;
+  }[];
 }
 export const uid = () => crypto.randomUUID();

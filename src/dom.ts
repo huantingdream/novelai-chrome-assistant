@@ -712,3 +712,103 @@ export async function restoreSnapshot(snap: Fields) {
   await sleep(120);
   return [...errors];
 }
+
+export interface VisibleSlot {
+  key:
+    | "positive"
+    | "negative"
+    | `character:${number}`
+    | `characterNegative:${number}`;
+  editor: HTMLElement;
+  anchor: HTMLElement;
+  title: string;
+}
+
+export function listVisibleSlots(): VisibleSlot[] {
+  const out: VisibleSlot[] = [];
+  const posEl = base();
+  if (posEl) {
+    const anchor =
+      posEl.closest<HTMLElement>(
+        ".prompt-input-box-base-prompt,.prompt-input-box-prompt",
+      ) || posEl;
+    out.push({ key: "positive", editor: posEl, anchor, title: "正向积木" });
+  }
+  const negEl = negative();
+  if (negEl) {
+    const anchor =
+      negEl.closest<HTMLElement>(".prompt-input-box-undesired-content") ||
+      negEl;
+    out.push({ key: "negative", editor: negEl, anchor, title: "负面积木" });
+  }
+  const roleRoots = roles();
+  for (let i = 0; i < roleRoots.length; i++) {
+    const root = roleRoots[i];
+    const boxes = many(".ProseMirror", root);
+    const posBox = boxes[0];
+    const negBox = boxes[1];
+    if (posBox && shown(posBox)) {
+      const anchor = posBox.parentElement || root;
+      out.push({
+        key: `character:${i}`,
+        editor: posBox,
+        anchor,
+        title: `角色 #${i + 1} 积木`,
+      });
+    } else if (negBox && shown(negBox)) {
+      const anchor = negBox.parentElement || root;
+      out.push({
+        key: `characterNegative:${i}`,
+        editor: negBox,
+        anchor,
+        title: `角色 #${i + 1} 负面积木`,
+      });
+    }
+  }
+  return out;
+}
+
+export function readSlotText(slot: VisibleSlot): string {
+  return value(slot.editor);
+}
+
+export function writeSlotText(slot: VisibleSlot, text: string): boolean {
+  const ok = write(slot.editor, text);
+  if (ok && slot.key === "positive") clearComposition();
+  return ok;
+}
+
+export function highlightInSlot(slot: VisibleSlot, needle: string): boolean {
+  const target = needle.trim();
+  if (!target || !slot.editor.isConnected) return false;
+  if (
+    slot.editor instanceof HTMLTextAreaElement ||
+    slot.editor instanceof HTMLInputElement
+  ) {
+    const idx = slot.editor.value.toLowerCase().indexOf(target.toLowerCase());
+    if (idx < 0) return false;
+    slot.editor.focus();
+    slot.editor.setSelectionRange(idx, idx + target.length);
+    return true;
+  }
+  const lower = target.toLowerCase();
+  const walker = document.createTreeWalker(slot.editor, NodeFilter.SHOW_TEXT);
+  let node: Node | null;
+  while ((node = walker.nextNode())) {
+    const raw = node.nodeValue || "";
+    const idx = raw.toLowerCase().indexOf(lower);
+    if (idx >= 0) {
+      slot.editor.focus({ preventScroll: false });
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, Math.min(raw.length, idx + target.length));
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return true;
+    }
+  }
+  return false;
+}

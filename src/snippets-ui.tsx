@@ -47,6 +47,7 @@ import {
   TARGET_LABELS,
 } from "./snippets.ts";
 import { clampWeight, formatWeightNumber } from "./prompt-tools.ts";
+import { buildSnippetSpecs, type BlockSpec } from "./page-blocks.ts";
 import { PromptBar } from "./prompt-bar.tsx";
 import { lifetime, stamp } from "./time.ts";
 import type { Run } from "./panel.tsx";
@@ -1194,6 +1195,7 @@ export function SnippetWorkbench({
       character?: string;
       characterNegative?: string;
       roleIndex?: number;
+      blocks?: Partial<Record<SnippetTarget, BlockSpec[]>>;
     },
     mode: "replace" | "append",
     label?: string,
@@ -1447,6 +1449,7 @@ export function SnippetWorkbench({
                       ? item.content
                       : undefined,
                   roleIndex,
+                  blocks: buildSnippetSpecs([item]),
                 },
                 "append",
                 `已追加「${item.name}」到${isChar ? roleTargetLabel : "生图页"}`,
@@ -1790,6 +1793,7 @@ export function SnippetWorkbench({
                       character: assembled.character,
                       characterNegative: assembled.characterNegative,
                       roleIndex,
+                      blocks: buildSnippetSpecs(assembled.items, weights),
                     },
                     "append",
                   )
@@ -1808,6 +1812,7 @@ export function SnippetWorkbench({
                       character: assembled.character,
                       characterNegative: assembled.characterNegative,
                       roleIndex,
+                      blocks: buildSnippetSpecs(assembled.items, weights),
                     },
                     "replace",
                   )
@@ -2019,6 +2024,7 @@ export function SnippetWorkbench({
                   character: assembled.character,
                   characterNegative: assembled.characterNegative,
                   roleIndex,
+                  blocks: buildSnippetSpecs(assembled.items, weights),
                 },
                 "append",
               )
@@ -2038,6 +2044,7 @@ export function SnippetWorkbench({
                   character: assembled.character,
                   characterNegative: assembled.characterNegative,
                   roleIndex,
+                  blocks: buildSnippetSpecs(assembled.items, weights),
                 },
                 "replace",
               )

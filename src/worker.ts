@@ -16,6 +16,8 @@ import {
 import { attach, verify, screen, changed } from "./attach.ts";
 import { registerSidePanel, resetGlobalSidePanel } from "./sidepanel.ts";
 import { alerts, reading } from "./usage.ts";
+import { allCategories, freshSnippet } from "./snippets.ts";
+import { snippetTarget } from "./model.ts";
 import { configureLink, linkState } from "./vault.ts";
 import {
   all,
@@ -271,6 +273,30 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     if (m.op === "begin") return begin(owner, s.tab.id, m);
     if (["piece", "image", "finish"].includes(m.op))
       return collect(owner, s.tab.id, m);
+    if (m.op === "quickSaveSnippet") {
+      const name = String(m.name ?? "").trim();
+      const category = String(m.category ?? "").trim();
+      const content = String(m.content ?? "").trim();
+      const target = snippetTarget.parse(m.target ?? "positive");
+      if (!name || !category || !content) throw Error("请填写完整的词块信息");
+      await edit(owner, (u) => {
+        const cats = allCategories(
+          u.snippets ?? [],
+          u.settings.snippetCategories,
+        );
+        if (!cats.some((c) => c.name === category)) {
+          saveSnippetCategories(u, [...cats, { name: category, target }]);
+        }
+        saveSnippet(u, {
+          ...freshSnippet(category, target, u.settings.snippetCategories),
+          name,
+          content,
+        });
+      });
+      scheduleChromeSync();
+      changed();
+      return { ok: true };
+    }
     if (m.op === "form") {
       if (
         (await chrome.storage.session.get("probe:" + s.tab.id))[
@@ -286,6 +312,16 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
             (x) => x.id === (m.current ?? u.selected) && !x.deleted,
           ) ?? null,
         prefs: u.settings,
+        snippets: (u.snippets ?? [])
+          .filter((x) => !x.deleted)
+          .map((x) => ({
+            id: x.id,
+            name: x.name,
+            category: x.category,
+            ...(x.subgroup ? { subgroup: x.subgroup } : {}),
+            target: x.target,
+            content: x.content,
+          })),
       };
     }
   }

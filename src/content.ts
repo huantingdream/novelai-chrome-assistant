@@ -13,7 +13,9 @@ import {
   clearComposition,
   restoreSnapshot,
 } from "./dom.ts";
-import type { Fields, Form, Preset } from "./model.ts";
+import { buildPresetBlocks, type BlockSpec } from "./page-blocks.ts";
+import { PageBlocksController } from "./page-blocks-ui.ts";
+import type { Fields, Form, Preset, SnippetTarget } from "./model.ts";
 import { api } from "./client.ts";
 function install() {
   const key = Symbol.for("nai-studio-content/2");
@@ -38,6 +40,18 @@ function install() {
     document.body.append(el);
     setTimeout(() => el.remove(), 4200);
   }
+  const blocks = new PageBlocksController({
+    onBeforeWrite: async () => {
+      const before = await capture(false).catch(() => undefined);
+      if (before && owner) undoSnap = { owner, fields: before, at: Date.now() };
+    },
+    onSaveAsSnippet: async (draft) => {
+      await api("quickSaveSnippet", { owner, ...draft });
+      note(`已保存词块「${draft.name}」`);
+      await form().catch(() => {});
+    },
+    onNotice: (text) => note(text),
+  });
   async function form() {
     let f = await api<Form>("form", {
       current: local === undefined ? undefined : (local?.id ?? ""),
@@ -46,12 +60,14 @@ function install() {
       local = undefined;
       mask = undefined;
       undoSnap = undefined;
+      blocks.reset();
       f = await api<Form>("form");
       clearComposition();
       loaded = false;
     }
     owner = f.owner;
     local = mask && f.p ? { ...f.p, apply: mask } : f.p;
+    if (f.snippets) blocks.setLibrary(f.snippets);
     return { ...f, p: local };
   }
   async function set(p: Preset, ask: boolean) {
@@ -92,6 +108,7 @@ function install() {
           undoSnap = undefined;
           const errors = await restoreSnapshot(snap);
           if (errors.length) note("部分项未能恢复：" + errors.join("、"));
+          blocks.syncAllFromDom();
           return errors;
         } finally {
           running = false;
@@ -105,7 +122,45 @@ function install() {
           const before = await capture(false).catch(() => undefined);
           if (before)
             undoSnap = { owner: f.owner, fields: before, at: Date.now() };
-          return set(local, f.prefs.policy.model === "ask");
+          const errors = await set(local, f.prefs.policy.model === "ask");
+          const presetBlocks = buildPresetBlocks(local);
+          if (presetBlocks.positive) {
+            blocks.recordImport(
+              "positive",
+              presetBlocks.positive,
+              "replace",
+              before?.prompt ?? "",
+            );
+          }
+          if (presetBlocks.negative) {
+            blocks.recordImport(
+              "negative",
+              presetBlocks.negative,
+              "replace",
+              before?.negative ?? "",
+            );
+          }
+          if (presetBlocks.roles) {
+            for (const r of presetBlocks.roles) {
+              if (r.positive) {
+                blocks.recordImport(
+                  `character:${r.index}`,
+                  r.positive,
+                  "replace",
+                  before?.roles[r.index]?.prompt ?? "",
+                );
+              }
+              if (r.negative) {
+                blocks.recordImport(
+                  `characterNegative:${r.index}`,
+                  r.negative,
+                  "replace",
+                  before?.roles[r.index]?.negative ?? "",
+                );
+              }
+            }
+          }
+          return errors;
         }
         clearComposition();
       }
@@ -116,6 +171,10 @@ function install() {
           const before = await capture(false).catch(() => undefined);
           if (before)
             undoSnap = { owner: f.owner, fields: before, at: Date.now() };
+          const mode: "replace" | "append" =
+            m.mode === "replace" ? "replace" : "append";
+          const roleIdxInput =
+            typeof m.roleIndex === "number" ? m.roleIndex : 0;
           const errors = await applyPromptParts({
             positive: typeof m.positive === "string" ? m.positive : "",
             negative: typeof m.negative === "string" ? m.negative : "",
@@ -126,9 +185,82 @@ function install() {
                 : "",
             roleIndex:
               typeof m.roleIndex === "number" ? m.roleIndex : undefined,
-            mode: m.mode === "replace" ? "replace" : "append",
+            mode,
           });
           if (errors.length) note("未应用：" + errors.join("、"));
+          const incomingBlocks = (m.blocks ?? {}) as Partial<
+            Record<SnippetTarget, BlockSpec[]>
+          >;
+          const resolvedRoleIdx =
+            roleIdxInput < 0
+              ? (before?.roles.length ?? 0)
+              : Math.min(roleIdxInput, 21);
+          if (typeof m.positive === "string" && m.positive.trim()) {
+            const specs = incomingBlocks.positive?.length
+              ? incomingBlocks.positive
+              : [
+                  {
+                    kind: "snippet" as const,
+                    label: "导入正向",
+                    sourceText: m.positive,
+                  },
+                ];
+            blocks.recordImport("positive", specs, mode, before?.prompt ?? "");
+          }
+          if (typeof m.negative === "string" && m.negative.trim()) {
+            const specs = incomingBlocks.negative?.length
+              ? incomingBlocks.negative
+              : [
+                  {
+                    kind: "snippet" as const,
+                    label: "导入负面",
+                    sourceText: m.negative,
+                  },
+                ];
+            blocks.recordImport(
+              "negative",
+              specs,
+              mode,
+              before?.negative ?? "",
+            );
+          }
+          if (typeof m.character === "string" && m.character.trim()) {
+            const specs = incomingBlocks.character?.length
+              ? incomingBlocks.character
+              : [
+                  {
+                    kind: "snippet" as const,
+                    label: "导入人物词",
+                    sourceText: m.character,
+                  },
+                ];
+            blocks.recordImport(
+              `character:${resolvedRoleIdx}`,
+              specs,
+              mode,
+              before?.roles[resolvedRoleIdx]?.prompt ?? "",
+            );
+          }
+          if (
+            typeof m.characterNegative === "string" &&
+            m.characterNegative.trim()
+          ) {
+            const specs = incomingBlocks.characterNegative?.length
+              ? incomingBlocks.characterNegative
+              : [
+                  {
+                    kind: "snippet" as const,
+                    label: "导入人物负面",
+                    sourceText: m.characterNegative,
+                  },
+                ];
+            blocks.recordImport(
+              `characterNegative:${resolvedRoleIdx}`,
+              specs,
+              mode,
+              before?.roles[resolvedRoleIdx]?.negative ?? "",
+            );
+          }
           return errors;
         } finally {
           running = false;
@@ -144,6 +276,7 @@ function install() {
   async function welcome() {
     if (!isImagePage(location.pathname)) {
       loaded = false;
+      blocks.reset();
       return;
     }
     if (lastRoute !== location.pathname) {
@@ -239,6 +372,7 @@ function install() {
         mask = undefined;
         undoSnap = undefined;
         owner = "";
+        blocks.reset();
         clearComposition();
       }
       const shown =
@@ -253,6 +387,7 @@ function install() {
             mask = undefined;
             loaded = false;
             owner = r.owner;
+            blocks.reset();
             clearComposition();
           }
         })
@@ -340,6 +475,7 @@ function install() {
         mask = undefined;
         loaded = false;
         owner = "";
+        blocks.reset();
         clearComposition();
       }
     },
@@ -377,6 +513,9 @@ function install() {
   }
   const update = () => {
     void scan().catch(() => {});
+    if (isImagePage(location.pathname) && ready()) {
+      blocks.syncAllFromDom();
+    }
   };
   let queued = false;
   const observer = new MutationObserver(() => {
