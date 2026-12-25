@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, Fragment } from "react";
 import {
   ArrowDown,
   ArrowDownToLine,
   ArrowUp,
   ArrowUpRight,
+  Ban,
   Blocks,
   Check,
   ChevronDown,
@@ -14,16 +15,20 @@ import {
   CornerDownRight,
   Dices,
   FolderPlus,
+  GitBranch,
   Layers,
   LayoutGrid,
+  Link2,
   List,
   Minus,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Star,
   Trash2,
+  Unlink,
   UserRound,
   X,
   Zap,
@@ -31,6 +36,7 @@ import {
 import { api, page, type State } from "./client.ts";
 import {
   uid,
+  type BranchMode,
   type Fields,
   type Preset,
   type Snippet,
@@ -40,13 +46,22 @@ import {
 import {
   allCategories,
   assembleSnippets,
+  branchGroupLabel,
+  buildBranchTree,
+  defaultBranchSelection,
   defaultTargetForCategory,
   freshSnippet,
+  negativeTargetForMaster,
   normalizeSubgroups,
   presetFromAssembly,
+  resolveMasterBundle,
   subgroupsForCategory,
+  SUGGESTED_BRANCH_GROUPS,
   SUGGESTED_CATEGORIES,
   TARGET_LABELS,
+  toggleBranchInSelection,
+  type BranchGroupBucket,
+  type BranchTree,
 } from "./snippets.ts";
 import { clampWeight, formatWeightNumber } from "./prompt-tools.ts";
 import { buildSnippetSpecs, type BlockSpec } from "./page-blocks.ts";
@@ -153,9 +168,33 @@ function saveSelection(owner: string, ids: string[]) {
   } catch {}
 }
 
+function loadBranchPicks(owner: string): Record<string, string[]> {
+  try {
+    const raw = sessionStorage.getItem("nai-branch-picks:" + owner);
+    const parsed = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, string[]> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (Array.isArray(v)) {
+        out[k] = v.filter((x): x is string => typeof x === "string");
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveBranchPicks(owner: string, picks: Record<string, string[]>) {
+  try {
+    sessionStorage.setItem("nai-branch-picks:" + owner, JSON.stringify(picks));
+  } catch {}
+}
+
 function SnippetEditor({
   init,
   snippets,
+  branchTree,
   categories,
   customCategories,
   owner,
@@ -165,6 +204,7 @@ function SnippetEditor({
 }: {
   init: Snippet;
   snippets: Snippet[];
+  branchTree: BranchTree;
   categories: SnippetCategory[];
   customCategories: SnippetCategory[];
   owner: string;
@@ -185,6 +225,39 @@ function SnippetEditor({
   );
   const [creatingSub, setCreatingSub] = useState(false);
   const [newSubName, setNewSubName] = useState("");
+
+  const ownChildren = branchTree.childrenByParent.get(init.id) ?? [];
+  const ownGroups = branchTree.groupsByParent.get(init.id) ?? [];
+  const masterCandidates = useMemo(
+    () => branchTree.roots.filter((r) => r.id !== s.id),
+    [branchTree.roots, s.id],
+  );
+  const selectedParent = useMemo(
+    () =>
+      s.parentId
+        ? masterCandidates.find((m) => m.id === s.parentId)
+        : undefined,
+    [s.parentId, masterCandidates],
+  );
+  const parentExistingGroups = useMemo(
+    () =>
+      selectedParent
+        ? (branchTree.groupsByParent.get(selectedParent.id) ?? []).map(
+            (g) => g.name,
+          )
+        : [],
+    [selectedParent, branchTree.groupsByParent],
+  );
+  const suggestedGroups = useMemo(() => {
+    const seen = new Set(parentExistingGroups);
+    return [
+      ...parentExistingGroups.map((name) => ({ name, negative: false })),
+      ...SUGGESTED_BRANCH_GROUPS.filter((g) => !seen.has(g.name)).map((g) => ({
+        name: g.name,
+        negative: Boolean(g.negative),
+      })),
+    ];
+  }, [parentExistingGroups]);
 
   const activeCatName = creatingCat ? newCatName.trim() : s.category.trim();
   const availableSubgroups = useMemo(
@@ -269,6 +342,12 @@ function SnippetEditor({
       if (!s.name.trim()) throw Error("请填写词块名称");
       if (!finalCategory) throw Error("请选择或输入标签名称");
       if (!s.content.trim()) throw Error("请填写提示词内容");
+      const finalParentId = s.parentId?.trim() || undefined;
+      const finalBranchGroup = finalParentId
+        ? (s.branchGroup ?? "").trim()
+        : undefined;
+      if (finalParentId && !finalBranchGroup)
+        throw Error("请填写分支分组名（如 服装 / 发型 / 专属反向）");
       const existingCat = categories.find((c) => c.name === finalCategory);
       const needCatUpdate =
         !customCategories.some((c) => c.name === finalCategory) ||
@@ -318,6 +397,9 @@ function SnippetEditor({
           ...s,
           category: finalCategory,
           subgroup: finalSubgroup || undefined,
+          parentId: finalParentId,
+          branchGroup: finalBranchGroup,
+          branchDefault: finalParentId ? Boolean(s.branchDefault) : undefined,
         },
       });
       close();
@@ -528,6 +610,130 @@ function SnippetEditor({
           />
           置顶此词块（优先显示在顶部）
         </label>
+
+        {ownChildren.length > 0 ? (
+          <div className="branch-editor-info">
+            <div className="row" style={{ gap: 6 }}>
+              <GitBranch />
+              <strong>主词块（已关联 {ownChildren.length} 个分支）</strong>
+            </div>
+            <small>
+              包含分组：
+              {ownGroups
+                .map((g) => `${g.name} (${g.items.length})`)
+                .join(" · ")}
+              。返回词块库后可展开管理分支、切换单/多选或继续收编词块。
+            </small>
+          </div>
+        ) : (
+          masterCandidates.length > 0 && (
+            <div className="branch-editor-box">
+              <div className="row" style={{ gap: 6, marginBottom: 6 }}>
+                <GitBranch />
+                <strong>主分关联（可选）</strong>
+              </div>
+              <label>
+                归属主词块
+                <select
+                  aria-label="归属主词块"
+                  value={s.parentId ?? ""}
+                  onChange={(e) => {
+                    const pid = e.target.value || undefined;
+                    const nextParent = pid
+                      ? masterCandidates.find((m) => m.id === pid)
+                      : undefined;
+                    set((prev) => ({
+                      ...prev,
+                      parentId: pid,
+                      branchGroup: pid
+                        ? prev.branchGroup?.trim() ||
+                          (prev.target === "negative" ||
+                          prev.target === "characterNegative"
+                            ? "专属反向"
+                            : "服装")
+                        : undefined,
+                      branchDefault: pid ? prev.branchDefault : undefined,
+                      ...(nextParent && !prev.createdAt && !prev.branchGroup
+                        ? {
+                            category: nextParent.category,
+                            subgroup: nextParent.subgroup,
+                          }
+                        : {}),
+                    }));
+                  }}
+                >
+                  <option value="">独立词块（不归属主词块）</option>
+                  {masterCandidates.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}（{m.category}
+                      {m.subgroup ? ` / ${m.subgroup}` : ""}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {selectedParent && (
+                <>
+                  <label>
+                    分支分组名
+                    <input
+                      aria-label="分支分组名"
+                      maxLength={40}
+                      placeholder="如 服装 / 发型 / 表情 / 配饰 / 专属反向"
+                      value={s.branchGroup ?? ""}
+                      onChange={(e) =>
+                        set({ ...s, branchGroup: e.target.value })
+                      }
+                    />
+                  </label>
+                  <div className="row wrap" style={{ margin: "4px 0 8px" }}>
+                    <small style={{ marginRight: 2 }}>快捷分组：</small>
+                    {suggestedGroups.map((g) => (
+                      <button
+                        key={g.name}
+                        type="button"
+                        className={
+                          "pill-tab" +
+                          ((s.branchGroup ?? "").trim() === g.name ? " on" : "")
+                        }
+                        onClick={() =>
+                          set((prev) => ({
+                            ...prev,
+                            branchGroup: g.name,
+                            ...(g.negative
+                              ? {
+                                  target: negativeTargetForMaster(
+                                    selectedParent.target,
+                                  ),
+                                  branchDefault: prev.branchDefault ?? true,
+                                }
+                              : {}),
+                          }))
+                        }
+                      >
+                        {g.name}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="row" style={{ margin: "2px 0 0" }}>
+                    <input
+                      type="checkbox"
+                      checked={!!s.branchDefault}
+                      onChange={(e) =>
+                        set({ ...s, branchDefault: e.target.checked })
+                      }
+                    />
+                    设为「{s.branchGroup?.trim() || "该分组"}
+                    」默认搭配（使用主词块时自动带出）
+                  </label>
+                </>
+              )}
+              <small style={{ marginTop: 4 }}>
+                归属到主词块后，此词块平时会收纳在主词块内部，展开角色即可一键换装或切换特征。
+              </small>
+            </div>
+          )
+        )}
 
         {lifetime(init) && <small>{lifetime(init)}</small>}
       </section>
@@ -1026,6 +1232,542 @@ function CategoryManager({
   );
 }
 
+function AttachBranchPanel({
+  master,
+  candidates,
+  existingGroups,
+  owner,
+  run,
+  onDone,
+  close,
+}: {
+  master: Snippet;
+  candidates: Snippet[];
+  existingGroups: string[];
+  owner: string;
+  run: Run;
+  onDone: () => void;
+  close: () => void;
+}) {
+  const [filter, setFilter] = useState("");
+  const [pickedIds, setPickedIds] = useState<string[]>([]);
+  const [groupName, setGroupName] = useState(existingGroups[0] || "服装");
+  const [asDefault, setAsDefault] = useState(false);
+  const [syncTarget, setSyncTarget] = useState(false);
+
+  const q = filter.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!q) return candidates;
+    return candidates.filter((s) =>
+      [s.name, s.category, s.subgroup ?? "", s.content]
+        .join(" ")
+        .toLowerCase()
+        .includes(q),
+    );
+  }, [candidates, q]);
+
+  const pickedSet = useMemo(() => new Set(pickedIds), [pickedIds]);
+  const hasTargetDiff = useMemo(
+    () =>
+      candidates.some(
+        (s) =>
+          pickedSet.has(s.id) &&
+          s.target !== master.target &&
+          s.target !== negativeTargetForMaster(master.target),
+      ),
+    [candidates, pickedSet, master.target],
+  );
+
+  const quickGroups = useMemo(() => {
+    const seen = new Set(existingGroups);
+    return [
+      ...existingGroups,
+      ...SUGGESTED_BRANCH_GROUPS.map((g) => g.name).filter((n) => !seen.has(n)),
+    ];
+  }, [existingGroups]);
+
+  const togglePick = (id: string) =>
+    setPickedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+
+  const submit = () =>
+    run(async () => {
+      const grp = groupName.trim();
+      if (!grp) throw Error("请填写分支分组名（如 服装 / 发型）");
+      if (!pickedIds.length) throw Error("请先勾选至少一个已有词块");
+      await api("attachSnippets", {
+        owner,
+        parentId: master.id,
+        snippetIds: pickedIds,
+        branchGroup: grp,
+        syncTarget: hasTargetDiff && syncTarget,
+        branchDefault: asDefault ? true : undefined,
+      });
+      onDone();
+      return `已将 ${pickedIds.length} 个词块收编到「${master.name} / ${grp}」`;
+    });
+
+  return (
+    <div className="attach-panel">
+      <div className="row" style={{ marginBottom: 6 }}>
+        <Link2 />
+        <strong>收编已有词块到「{master.name}」</strong>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="icon"
+          aria-label="关闭收编面板"
+          onClick={close}
+        >
+          <X />
+        </button>
+      </div>
+
+      {!candidates.length ? (
+        <small>
+          当前没有其他可收编的独立词块，可以直接点击「新建分支」创建专属服装或发型。
+        </small>
+      ) : (
+        <>
+          <label style={{ marginBottom: 6 }}>
+            归入分支分组
+            <input
+              aria-label="收编目标分支分组"
+              maxLength={40}
+              placeholder="如 服装 / 发型 / 表情 / 专属反向"
+              value={groupName}
+              onChange={(e) => setGroupName(e.target.value)}
+            />
+          </label>
+          <div className="row wrap" style={{ marginBottom: 8 }}>
+            {quickGroups.map((g) => (
+              <button
+                key={g}
+                type="button"
+                className={"pill-tab" + (groupName.trim() === g ? " on" : "")}
+                onClick={() => setGroupName(g)}
+              >
+                {g}
+              </button>
+            ))}
+          </div>
+
+          {candidates.length >= 4 && (
+            <div className="search-box compact-search">
+              <Search />
+              <input
+                aria-label="筛选可收编词块"
+                placeholder="筛选要收编的已有词块…"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              />
+              {filter && (
+                <button
+                  type="button"
+                  className="icon"
+                  aria-label="清空筛选"
+                  onClick={() => setFilter("")}
+                >
+                  <X />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div
+            className="attach-list"
+            role="listbox"
+            aria-label="可收编词块列表"
+          >
+            {filtered.map((item) => {
+              const checked = pickedSet.has(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={checked}
+                  className={"attach-row" + (checked ? " on" : "")}
+                  onClick={() => togglePick(item.id)}
+                >
+                  <span className={"attach-check" + (checked ? " on" : "")}>
+                    {checked && <Check />}
+                  </span>
+                  <span className="attach-row-body">
+                    <span className="attach-row-title">
+                      <b>{item.name}</b>
+                      <span className={"tag-pill " + targetTone(item.target)}>
+                        {item.category}
+                      </span>
+                      {item.target !== master.target && (
+                        <span className={"tag-pill " + targetTone(item.target)}>
+                          {TARGET_LABELS[item.target]}
+                        </span>
+                      )}
+                    </span>
+                    <span className="attach-row-preview">{item.content}</span>
+                  </span>
+                </button>
+              );
+            })}
+            {!filtered.length && (
+              <small style={{ padding: "8px 4px", display: "block" }}>
+                未找到匹配的独立词块
+              </small>
+            )}
+          </div>
+
+          <label className="row" style={{ marginTop: 6, marginBottom: 4 }}>
+            <input
+              type="checkbox"
+              checked={asDefault}
+              onChange={(e) => setAsDefault(e.target.checked)}
+            />
+            同时设为该组默认搭配
+          </label>
+          {hasTargetDiff && (
+            <label className="row" style={{ marginTop: 2, marginBottom: 4 }}>
+              <input
+                type="checkbox"
+                checked={syncTarget}
+                onChange={(e) => setSyncTarget(e.target.checked)}
+              />
+              将跨栏位词块对齐为「{TARGET_LABELS[master.target]}」
+            </label>
+          )}
+
+          <div className="row wrap" style={{ marginTop: 8, marginBottom: 0 }}>
+            <button
+              type="button"
+              className="primary"
+              disabled={!pickedIds.length}
+              onClick={submit}
+            >
+              <Link2 />
+              收编已选 ({pickedIds.length})
+            </button>
+            <button type="button" onClick={close}>
+              取消
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function BranchDrawer({
+  master,
+  groups,
+  activeIds,
+  defaultIds,
+  inChipGrid,
+  workMode,
+  directOp,
+  masterPicked,
+  roleTargetLabel,
+  searchQuery,
+  attaching,
+  attachCandidates,
+  owner,
+  run,
+  onToggleBranch,
+  onToggleGroupMode,
+  onResetDefaults,
+  onCreateBranch,
+  onToggleAttach,
+  onCloseAttach,
+  onEditBranch,
+  onDetachBranch,
+  onDeleteBranch,
+  onSendBundle,
+  onSendMasterOnly,
+  onToggleMasterAssemble,
+}: {
+  master: Snippet;
+  groups: BranchGroupBucket[];
+  activeIds: string[];
+  defaultIds: string[];
+  inChipGrid?: boolean;
+  workMode: "assemble" | "direct";
+  directOp: "append" | "replace";
+  masterPicked: boolean;
+  roleTargetLabel: string;
+  searchQuery: string;
+  attaching: boolean;
+  attachCandidates: Snippet[];
+  owner: string;
+  run: Run;
+  onToggleBranch: (branch: Snippet, group: BranchGroupBucket) => void;
+  onToggleGroupMode: (group: BranchGroupBucket) => void;
+  onResetDefaults: () => void;
+  onCreateBranch: (presetGroup?: string, negative?: boolean) => void;
+  onToggleAttach: () => void;
+  onCloseAttach: () => void;
+  onEditBranch: (branch: Snippet) => void;
+  onDetachBranch: (branch: Snippet) => void;
+  onDeleteBranch: (branch: Snippet) => void;
+  onSendBundle: (mode: "append" | "replace") => void;
+  onSendMasterOnly: (mode: "append" | "replace") => void;
+  onToggleMasterAssemble: () => void;
+}) {
+  const activeSet = useMemo(() => new Set(activeIds), [activeIds]);
+  const bundle = useMemo(
+    () => resolveMasterBundle(master, activeIds, groups),
+    [master, activeIds, groups],
+  );
+  const isCustomSelection = useMemo(() => {
+    if (activeIds.length !== defaultIds.length) return true;
+    const defSet = new Set(defaultIds);
+    return activeIds.some((id) => !defSet.has(id));
+  }, [activeIds, defaultIds]);
+
+  const hasCharInBundle = bundle.some(
+    (x) => x.target === "character" || x.target === "characterNegative",
+  );
+  const q = searchQuery.trim().toLowerCase();
+  const isHit = (item: Snippet) =>
+    Boolean(q) &&
+    [item.name, branchGroupLabel(item), item.content]
+      .join(" ")
+      .toLowerCase()
+      .includes(q);
+
+  return (
+    <div className={"branch-drawer" + (inChipGrid ? " in-chip-grid" : "")}>
+      <div className="branch-drawer-head">
+        <span className="row" style={{ gap: 5 }}>
+          <GitBranch />
+          <strong>
+            {inChipGrid ? `${master.name} · 分支搭配` : "专属分支搭配"}
+          </strong>
+        </span>
+        <span className="spacer" />
+        <button
+          type="button"
+          className="link"
+          title="在此主词块下新建服装/发型等分支词块"
+          onClick={() => onCreateBranch()}
+        >
+          <Plus />
+          新建分支
+        </button>
+        <button
+          type="button"
+          className="link"
+          title="为此主词块添加专属负面修正词（默认自动带出）"
+          onClick={() => onCreateBranch("专属反向", true)}
+        >
+          <Ban />
+          专属反向
+        </button>
+        <button
+          type="button"
+          className="link"
+          title="把词块库里已保存的词块收编到该主词块下"
+          onClick={onToggleAttach}
+        >
+          <Link2 />
+          收编已有
+        </button>
+      </div>
+
+      {attaching && (
+        <AttachBranchPanel
+          master={master}
+          candidates={attachCandidates}
+          existingGroups={groups.map((g) => g.name)}
+          owner={owner}
+          run={run}
+          onDone={onCloseAttach}
+          close={onCloseAttach}
+        />
+      )}
+
+      {!groups.length && !attaching && (
+        <small className="branch-empty-hint">
+          还没有关联任何分支，可点击上方「新建分支」「专属反向」或「收编已有」为「
+          {master.name}」挂载服装、发型或专属负面词。
+        </small>
+      )}
+
+      {groups.map((group) => (
+        <div className="branch-group" key={group.name}>
+          <div className="branch-group-head">
+            <span className="branch-group-title">{group.name}</span>
+            <button
+              type="button"
+              className={
+                "branch-mode-pill" + (group.mode === "multi" ? " multi" : "")
+              }
+              title={
+                group.mode === "single"
+                  ? "当前单选互斥（点新款自动换旧款），点击切换为多选叠加"
+                  : "当前多选叠加（可同时选多个），点击切换为单选互斥"
+              }
+              onClick={() => onToggleGroupMode(group)}
+            >
+              {group.mode === "single" ? "单选互斥" : "多选叠加"}
+            </button>
+            <span className="spacer" />
+            <button
+              type="button"
+              className="link branch-group-add"
+              title={`在「${group.name}」分组下新建分支`}
+              onClick={() =>
+                onCreateBranch(group.name, /反向|负面|修正/i.test(group.name))
+              }
+            >
+              <Plus />
+            </button>
+          </div>
+
+          <div className="branch-chip-list">
+            {group.items.map((item) => {
+              const on = activeSet.has(item.id);
+              const cls = targetClass(item.target);
+              const hit = isHit(item);
+              return (
+                <div
+                  key={item.id}
+                  className={
+                    "branch-chip" +
+                    cls +
+                    (on ? " on" : "") +
+                    (hit ? " search-hit" : "")
+                  }
+                  title={[
+                    item.name + (item.branchDefault ? "（默认）" : ""),
+                    `${group.name} · ${TARGET_LABELS[item.target]}`,
+                    item.content,
+                  ].join("\n")}
+                >
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={`${group.name} ${item.name}`}
+                    className="branch-chip-main"
+                    onClick={() => onToggleBranch(item, group)}
+                  >
+                    <span
+                      className={
+                        "branch-indicator " +
+                        (group.mode === "single" ? "radio" : "check") +
+                        (on ? " on" : "") +
+                        cls
+                      }
+                      aria-hidden="true"
+                    >
+                      {group.mode === "multi" && on && <Check />}
+                    </span>
+                    <span className="branch-chip-name">{item.name}</span>
+                    {item.branchDefault && (
+                      <span className="branch-default-tag" title="该组默认搭配">
+                        默认
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="branch-chip-act"
+                    aria-label={"编辑分支 " + item.name}
+                    title="编辑分支词块"
+                    onClick={() => onEditBranch(item)}
+                  >
+                    <Pencil />
+                  </button>
+                  <button
+                    type="button"
+                    className="branch-chip-act"
+                    aria-label={"移出主词块 " + item.name}
+                    title="移出主词块（恢复为独立词块）"
+                    onClick={() => onDetachBranch(item)}
+                  >
+                    <Unlink />
+                  </button>
+                  <button
+                    type="button"
+                    className="branch-chip-act del"
+                    aria-label={"删除分支 " + item.name}
+                    title="删除分支词块（支持撤销）"
+                    onClick={() => onDeleteBranch(item)}
+                  >
+                    <X />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {groups.length > 0 && (
+        <div className="branch-drawer-foot">
+          <div className="branch-summary">
+            <small>
+              当前搭配（{bundle.length} 块）：
+              <b>{bundle.map((x) => x.name).join(" + ")}</b>
+            </small>
+            {isCustomSelection && (
+              <button
+                type="button"
+                className="link"
+                title="恢复为各分组默认搭配"
+                onClick={onResetDefaults}
+              >
+                <RotateCcw />
+                重置默认
+              </button>
+            )}
+          </div>
+          <div className="row wrap" style={{ margin: 0 }}>
+            {workMode === "direct" ? (
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={() => onSendBundle(directOp)}
+                >
+                  <ArrowUpRight />
+                  {directOp === "replace"
+                    ? hasCharInBundle
+                      ? `整组覆盖到${roleTargetLabel}`
+                      : "整组覆盖到页面"
+                    : hasCharInBundle
+                      ? `整组追加到${roleTargetLabel}`
+                      : "整组追加到页面"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSendMasterOnly(directOp)}
+                >
+                  仅放主词块
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className={masterPicked ? "tonal" : "primary"}
+                  onClick={onToggleMasterAssemble}
+                >
+                  <Blocks />
+                  {masterPicked ? "从拼装台整组移出" : "整组加入拼装台"}
+                </button>
+                <button type="button" onClick={() => onSendBundle("append")}>
+                  <ArrowUpRight />
+                  直接追加到页面
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SnippetWorkbench({
   state,
   run,
@@ -1046,6 +1788,15 @@ export function SnippetWorkbench({
   const [weights, setWeights] = useState<Record<string, number>>(() =>
     loadWeights(owner),
   );
+  const [branchPicks, setBranchPicks] = useState<Record<string, string[]>>(() =>
+    loadBranchPicks(owner),
+  );
+  const [expandedMasters, setExpandedMasters] = useState<
+    Record<string, boolean>
+  >({});
+  const [attachingMasterId, setAttachingMasterId] = useState<string | null>(
+    null,
+  );
   const [roleIndex, setRoleIndex] = useState<number>(0);
   const [activeCategory, setActiveCategory] = useState<string>("全部");
   const [activeSubgroup, setActiveSubgroup] = useState<string>("全部");
@@ -1063,13 +1814,18 @@ export function SnippetWorkbench({
   const [manageCats, setManageCats] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
+  const branchTree = useMemo(() => buildBranchTree(snippets), [snippets]);
+
   useEffect(() => {
     setEditing(null);
     setManageCats(false);
+    setAttachingMasterId(null);
+    setExpandedMasters({});
     setActiveCategory("全部");
     setActiveSubgroup("全部");
     setSelectedIds(loadSelection(owner));
     setWeights(loadWeights(owner));
+    setBranchPicks(loadBranchPicks(owner));
   }, [owner]);
 
   useEffect(() => {
@@ -1119,24 +1875,24 @@ export function SnippetWorkbench({
 
   const counts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const s of snippets) {
+    for (const s of branchTree.roots) {
       map.set(s.category, (map.get(s.category) ?? 0) + 1);
     }
     return map;
-  }, [snippets]);
+  }, [branchTree.roots]);
 
   const { subCounts, ungroupedInActive } = useMemo(() => {
     const map = new Map<string, number>();
     let ungrouped = 0;
     if (activeCategory !== "全部") {
-      for (const s of snippets) {
+      for (const s of branchTree.roots) {
         if (s.category !== activeCategory) continue;
         if (s.subgroup) map.set(s.subgroup, (map.get(s.subgroup) ?? 0) + 1);
         else ungrouped++;
       }
     }
     return { subCounts: map, ungroupedInActive: ungrouped };
-  }, [activeCategory, snippets]);
+  }, [activeCategory, branchTree.roots]);
 
   useEffect(() => {
     if (activeSubgroup === "全部") return;
@@ -1151,6 +1907,25 @@ export function SnippetWorkbench({
     () => assembleSnippets(selectedIds, snippets, weights),
     [selectedIds, snippets, weights],
   );
+
+  const q = query.trim().toLowerCase();
+  const branchSearchHits = useMemo(() => {
+    const hits = new Set<string>();
+    if (!q) return hits;
+    for (const [pid, children] of branchTree.childrenByParent) {
+      if (
+        children.some((c) =>
+          [c.name, branchGroupLabel(c), c.category, c.subgroup ?? "", c.content]
+            .join(" ")
+            .toLowerCase()
+            .includes(q),
+        )
+      ) {
+        hits.add(pid);
+      }
+    }
+    return hits;
+  }, [q, branchTree.childrenByParent]);
 
   const hasCharacterSelected = Boolean(
     assembled.character || assembled.characterNegative,
@@ -1188,6 +1963,8 @@ export function SnippetWorkbench({
 
   const deleteSnippet = (item: Snippet, picked: boolean) =>
     run(async () => {
+      const childCount = (branchTree.childrenByParent.get(item.id) ?? [])
+        .length;
       const u = await api<{ snippets?: Snippet[] }>("saveSnippet", {
         owner,
         s: { ...item, deleted: true },
@@ -1195,7 +1972,9 @@ export function SnippetWorkbench({
       if (picked) updateSelected(selectedIds.filter((x) => x !== item.id));
       const deletedRow = u?.snippets?.find((x) => x.id === item.id);
       return {
-        text: `已删除词块「${item.name}」`,
+        text: childCount
+          ? `已删除主词块「${item.name}」（其下 ${childCount} 个分支暂转为独立词块）`
+          : `已删除词块「${item.name}」`,
         actionLabel: "撤销",
         onAction: () =>
           run(async () => {
@@ -1213,6 +1992,183 @@ export function SnippetWorkbench({
           }),
       };
     });
+
+  const detachBranch = (branch: Snippet) =>
+    run(async () => {
+      await api("detachSnippet", { owner, snippetId: branch.id });
+      return `已将「${branch.name}」移出主词块，恢复为独立词块`;
+    });
+
+  const activeBranchIdsFor = (master: Snippet): string[] => {
+    const groups = branchTree.groupsByParent.get(master.id) ?? [];
+    if (!groups.length) return [];
+    const validIds = new Set(
+      (branchTree.childrenByParent.get(master.id) ?? []).map((x) => x.id),
+    );
+    const saved = branchPicks[master.id];
+    if (saved !== undefined) {
+      return saved.filter((id) => validIds.has(id));
+    }
+    return defaultBranchSelection(master, groups);
+  };
+
+  const setMasterBranchPick = (masterId: string, ids: string[] | undefined) => {
+    setBranchPicks((prev) => {
+      const next = { ...prev };
+      if (ids === undefined) delete next[masterId];
+      else next[masterId] = ids;
+      saveBranchPicks(owner, next);
+      return next;
+    });
+  };
+
+  const toggleMasterExpand = (masterId: string) => {
+    setExpandedMasters((prev) => {
+      const nextOpen = !prev[masterId];
+      if (!nextOpen && attachingMasterId === masterId) {
+        setAttachingMasterId(null);
+      }
+      return { ...prev, [masterId]: nextOpen };
+    });
+  };
+
+  const toggleBranchPick = (
+    master: Snippet,
+    branch: Snippet,
+    group: BranchGroupBucket,
+  ) => {
+    const current = activeBranchIdsFor(master);
+    const nextBranchIds = toggleBranchInSelection(
+      current,
+      branch,
+      group.items,
+      group.mode,
+    );
+    setMasterBranchPick(master.id, nextBranchIds);
+
+    // If this master is already in the assembly tray, live-sync its branch selection
+    // (including in-place replacement for single-select groups).
+    if (workMode === "assemble" && selectedIds.includes(master.id)) {
+      const siblingSet = new Set(group.items.map((x) => x.id));
+      const hadSibling = selectedIds.some((id) => siblingSet.has(id));
+      if (
+        hadSibling ||
+        group.mode === "multi" ||
+        selectedIds.includes(branch.id)
+      ) {
+        updateSelected(
+          toggleBranchInSelection(selectedIds, branch, group.items, group.mode),
+        );
+      } else {
+        // Insert new branch right after master & its currently assembled children
+        const childSet = new Set(
+          (branchTree.childrenByParent.get(master.id) ?? []).map((x) => x.id),
+        );
+        let insertAt = selectedIds.indexOf(master.id) + 1;
+        for (let i = insertAt; i < selectedIds.length; i++) {
+          if (childSet.has(selectedIds[i])) insertAt = i + 1;
+        }
+        const copy = [...selectedIds];
+        copy.splice(insertAt, 0, branch.id);
+        updateSelected(copy);
+      }
+    }
+  };
+
+  const toggleBranchGroupMode = (master: Snippet, group: BranchGroupBucket) =>
+    run(async () => {
+      const nextMode: BranchMode = group.mode === "single" ? "multi" : "single";
+      const nextModes: Record<string, BranchMode> = {
+        ...(master.branchModes ?? {}),
+        [group.name]: nextMode,
+      };
+      await api("saveSnippet", {
+        owner,
+        s: { ...master, branchModes: nextModes },
+      });
+      if (nextMode === "single") {
+        // Keep at most one active pick in this group
+        const cur = activeBranchIdsFor(master);
+        const grpSet = new Set(group.items.map((x) => x.id));
+        let kept = false;
+        const trimmed = cur.filter((id) => {
+          if (!grpSet.has(id)) return true;
+          if (!kept) {
+            kept = true;
+            return true;
+          }
+          return false;
+        });
+        if (trimmed.length !== cur.length) {
+          setMasterBranchPick(master.id, trimmed);
+        }
+      }
+      return `「${master.name} / ${group.name}」已切为${nextMode === "single" ? "单选互斥" : "多选叠加"}`;
+    });
+
+  const resetMasterDefaults = (master: Snippet) => {
+    const groups = branchTree.groupsByParent.get(master.id) ?? [];
+    const defs = defaultBranchSelection(master, groups);
+    setMasterBranchPick(master.id, undefined);
+    if (workMode === "assemble" && selectedIds.includes(master.id)) {
+      const childSet = new Set(
+        (branchTree.childrenByParent.get(master.id) ?? []).map((x) => x.id),
+      );
+      const withoutChildren = selectedIds.filter((id) => !childSet.has(id));
+      const idx = withoutChildren.indexOf(master.id);
+      if (idx >= 0) {
+        const copy = [...withoutChildren];
+        copy.splice(idx + 1, 0, ...defs);
+        updateSelected(copy);
+      }
+    }
+  };
+
+  const toggleMasterBundleInAssembly = (master: Snippet) => {
+    const children = branchTree.childrenByParent.get(master.id) ?? [];
+    if (!children.length) {
+      toggleSelect(master.id);
+      return;
+    }
+    const childSet = new Set(children.map((x) => x.id));
+    if (selectedIds.includes(master.id)) {
+      updateSelected(
+        selectedIds.filter((id) => id !== master.id && !childSet.has(id)),
+      );
+      return;
+    }
+    const groups = branchTree.groupsByParent.get(master.id) ?? [];
+    const bundle = resolveMasterBundle(
+      master,
+      activeBranchIdsFor(master),
+      groups,
+    );
+    const existing = new Set(selectedIds);
+    const additions = bundle.map((x) => x.id).filter((id) => !existing.has(id));
+    updateSelected([...selectedIds, ...additions]);
+  };
+
+  const createBranchDraft = (
+    master: Snippet,
+    presetGroup?: string,
+    isNegative = false,
+  ): Snippet => {
+    const target = isNegative
+      ? negativeTargetForMaster(master.target)
+      : master.target;
+    const base = freshSnippet(
+      master.category,
+      target,
+      categories,
+      master.subgroup ?? "",
+    );
+    return {
+      ...base,
+      parentId: master.id,
+      branchGroup: presetGroup ?? (isNegative ? "专属反向" : "服装"),
+      ...(isNegative ? { branchDefault: true } : {}),
+    };
+  };
 
   const toggleSelect = (id: string) => {
     updateSelected(
@@ -1284,6 +2240,7 @@ export function SnippetWorkbench({
       <SnippetEditor
         init={editing}
         snippets={snippets}
+        branchTree={branchTree}
         categories={categories}
         customCategories={customCategories}
         owner={owner}
@@ -1325,16 +2282,52 @@ export function SnippetWorkbench({
     );
   };
 
+  const sendMasterBundleToPage = (
+    master: Snippet,
+    mode: "append" | "replace",
+  ) => {
+    const groups = branchTree.groupsByParent.get(master.id) ?? [];
+    const bundle = resolveMasterBundle(
+      master,
+      activeBranchIdsFor(master),
+      groups,
+    );
+    if (bundle.length <= 1) return sendSingleToPage(master, mode);
+    const res = assembleSnippets(
+      bundle.map((x) => x.id),
+      bundle,
+    );
+    const hasChar = Boolean(res.character || res.characterNegative);
+    const dest = hasChar ? roleTargetLabel : "生图页";
+    const branchNames = bundle
+      .slice(1)
+      .map((x) => x.name)
+      .join(" + ");
+    return applyToPage(
+      {
+        positive: res.positive || undefined,
+        negative: res.negative || undefined,
+        character: res.character || undefined,
+        characterNegative: res.characterNegative || undefined,
+        roleIndex,
+        blocks: buildSnippetSpecs(res.items),
+      },
+      mode,
+      mode === "replace"
+        ? `已将「${master.name} + ${branchNames}」（${bundle.length} 块）覆盖填入${dest}`
+        : `已追加「${master.name} + ${branchNames}」（${bundle.length} 块）到${dest}`,
+    );
+  };
+
   const effectiveView: "compact" | "cards" =
-    savedView ?? (snippets.length >= 10 ? "compact" : "cards");
+    savedView ?? (branchTree.roots.length >= 10 ? "compact" : "cards");
   const toggleView = () => {
     const next = effectiveView === "compact" ? "cards" : "compact";
     setSavedView(next);
     saveSnippetView(next);
   };
 
-  const q = query.trim().toLowerCase();
-  const visible = snippets
+  const visible = branchTree.roots
     .filter((s) => {
       if (activeCategory !== "全部" && s.category !== activeCategory)
         return false;
@@ -1346,6 +2339,7 @@ export function SnippetWorkbench({
         }
       }
       if (!q) return true;
+      if (branchSearchHits.has(s.id)) return true;
       return [s.name, s.category, s.subgroup ?? "", s.content]
         .join(" ")
         .toLowerCase()
@@ -1366,7 +2360,7 @@ export function SnippetWorkbench({
         return;
       }
       const picked = visible[Math.floor(Math.random() * visible.length)];
-      sendSingleToPage(picked, directOp);
+      sendMasterBundleToPage(picked, directOp);
       return;
     }
     run(async () => {
@@ -1378,6 +2372,16 @@ export function SnippetWorkbench({
             : "当前筛选范围内没有可抽选的词块",
         );
       const picked = candidates[Math.floor(Math.random() * candidates.length)];
+      const groups = branchTree.groupsByParent.get(picked.id) ?? [];
+      if (groups.length) {
+        toggleMasterBundleInAssembly(picked);
+        const count = resolveMasterBundle(
+          picked,
+          activeBranchIdsFor(picked),
+          groups,
+        ).length;
+        return `已随机抽选主词块「${picked.name}」（含搭配共 ${count} 块）`;
+      }
       updateSelected([...selectedIds, picked.id]);
       return `已随机抽选词块「${picked.name}」`;
     });
@@ -1429,6 +2433,58 @@ export function SnippetWorkbench({
         ]
       : [];
 
+  const attachCandidatesFor = (master: Snippet) =>
+    branchTree.roots.filter(
+      (r) =>
+        r.id !== master.id &&
+        !(branchTree.childrenByParent.get(r.id)?.length ?? 0),
+    );
+
+  const renderBranchDrawer = (master: Snippet, inChipGrid = false) => {
+    const groups = branchTree.groupsByParent.get(master.id) ?? [];
+    const activeIds = activeBranchIdsFor(master);
+    const defaultIds = defaultBranchSelection(master, groups);
+    const masterPicked = selectedIds.includes(master.id);
+    return (
+      <BranchDrawer
+        master={master}
+        groups={groups}
+        activeIds={activeIds}
+        defaultIds={defaultIds}
+        inChipGrid={inChipGrid}
+        workMode={workMode}
+        directOp={directOp}
+        masterPicked={masterPicked}
+        roleTargetLabel={roleTargetLabel}
+        searchQuery={query}
+        attaching={attachingMasterId === master.id}
+        attachCandidates={attachCandidatesFor(master)}
+        owner={owner}
+        run={run}
+        onToggleBranch={(branch, group) =>
+          toggleBranchPick(master, branch, group)
+        }
+        onToggleGroupMode={(group) => toggleBranchGroupMode(master, group)}
+        onResetDefaults={() => resetMasterDefaults(master)}
+        onCreateBranch={(presetGroup, isNeg) =>
+          setEditing(createBranchDraft(master, presetGroup, isNeg))
+        }
+        onToggleAttach={() =>
+          setAttachingMasterId((cur) => (cur === master.id ? null : master.id))
+        }
+        onCloseAttach={() => setAttachingMasterId(null)}
+        onEditBranch={(branch) => setEditing(branch)}
+        onDetachBranch={(branch) => detachBranch(branch)}
+        onDeleteBranch={(branch) =>
+          deleteSnippet(branch, selectedIds.includes(branch.id))
+        }
+        onSendBundle={(mode) => sendMasterBundleToPage(master, mode)}
+        onSendMasterOnly={(mode) => sendSingleToPage(master, mode)}
+        onToggleMasterAssemble={() => toggleMasterBundleInAssembly(master)}
+      />
+    );
+  };
+
   const renderSnippetCard = (item: Snippet) => {
     const orderIndex = assembled.items.findIndex((x) => x.id === item.id);
     const picked = orderIndex >= 0;
@@ -1437,15 +2493,28 @@ export function SnippetWorkbench({
     const isChar =
       item.target === "character" || item.target === "characterNegative";
     const isDirect = workMode === "direct";
+    const groups = branchTree.groupsByParent.get(item.id) ?? [];
+    const childCount = (branchTree.childrenByParent.get(item.id) ?? []).length;
+    const activeIds = activeBranchIdsFor(item);
+    const isExpanded =
+      Boolean(expandedMasters[item.id]) ||
+      branchSearchHits.has(item.id) ||
+      attachingMasterId === item.id;
     const handlePrimaryClick = () => {
-      if (isDirect) sendSingleToPage(item, directOp);
-      else toggleSelect(item.id);
+      if (isDirect) {
+        if (childCount > 0) sendMasterBundleToPage(item, directOp);
+        else sendSingleToPage(item, directOp);
+      } else {
+        toggleMasterBundleInAssembly(item);
+      }
     };
     return (
       <section
         key={item.id}
         className={
-          "snippet-card" + (!isDirect && picked ? " picked" + cls : "")
+          "snippet-card" +
+          (!isDirect && picked ? " picked" + cls : "") +
+          (childCount > 0 ? " has-branches" : "")
         }
       >
         <div className="row card-head">
@@ -1462,10 +2531,16 @@ export function SnippetWorkbench({
             }
             title={
               isDirect
-                ? directOp === "replace"
-                  ? "点击直接覆盖填入生图页"
-                  : "点击直接追加到生图页"
-                : undefined
+                ? childCount > 0
+                  ? directOp === "replace"
+                    ? `点击按当前搭配（含 ${activeIds.length} 分支）覆盖填入生图页`
+                    : `点击按当前搭配（含 ${activeIds.length} 分支）追加到生图页`
+                  : directOp === "replace"
+                    ? "点击直接覆盖填入生图页"
+                    : "点击直接追加到生图页"
+                : childCount > 0
+                  ? `点击整组加入/移出拼装（含 ${activeIds.length} 分支）`
+                  : undefined
             }
             onClick={handlePrimaryClick}
           >
@@ -1490,6 +2565,21 @@ export function SnippetWorkbench({
                     {TARGET_LABELS[item.target]}
                   </span>
                 )}
+              {childCount > 0 && (
+                <span
+                  className="tag-pill branch-badge-pill"
+                  title={groups
+                    .map((g) => `${g.name} (${g.items.length})`)
+                    .join(" · ")}
+                >
+                  <GitBranch />
+                  {groups
+                    .slice(0, 2)
+                    .map((g) => `${g.name} ${g.items.length}`)
+                    .join(" · ")}
+                  {groups.length > 2 ? ` +${groups.length - 2}` : ""}
+                </span>
+              )}
               {item.updatedAt && (
                 <span className="tag-pill" title={lifetime(item)}>
                   {stamp(item.updatedAt)}
@@ -1498,6 +2588,34 @@ export function SnippetWorkbench({
             </div>
           </div>
           <div className="preset-actions">
+            <button
+              type="button"
+              className={"icon branch-toggle-btn" + (isExpanded ? " on" : "")}
+              aria-expanded={isExpanded}
+              aria-label={
+                childCount > 0
+                  ? (isExpanded ? "收起分支 " : "展开分支 ") + item.name
+                  : "为词块添加分支 " + item.name
+              }
+              title={
+                childCount > 0
+                  ? isExpanded
+                    ? "收起分支搭配"
+                    : `展开分支搭配（${childCount} 个分支）`
+                  : "添加分支（服装 / 发型 / 专属反向）"
+              }
+              onClick={() => toggleMasterExpand(item.id)}
+            >
+              {childCount > 0 ? (
+                isExpanded ? (
+                  <ChevronDown />
+                ) : (
+                  <ChevronRight />
+                )
+              ) : (
+                <GitBranch />
+              )}
+            </button>
             <button
               className={"icon pin-btn" + (item.pinned ? " pinned" : "")}
               aria-label={(item.pinned ? "取消置顶 " : "置顶 ") + item.name}
@@ -1523,6 +2641,7 @@ export function SnippetWorkbench({
                   rev: uid(),
                   history: [],
                   pinned: undefined,
+                  branchModes: undefined,
                   createdAt: undefined,
                   updatedAt: undefined,
                   name: item.name + " 副本",
@@ -1548,30 +2667,55 @@ export function SnippetWorkbench({
           {item.content}
         </div>
 
+        {isExpanded && renderBranchDrawer(item, false)}
+
         <div className="row">
           <small>
-            {isDirect
-              ? directOp === "replace"
-                ? "点击卡片直接覆盖填入页面"
-                : "点击卡片直接追加到页面"
-              : picked
-                ? `已在拼装台第 ${orderIndex + 1} 位`
-                : "点击卡片加入拼装"}
+            {childCount > 0
+              ? activeIds.length > 0
+                ? `已搭 ${activeIds.length} 分支 · 点卡片${isDirect ? "整组填入" : picked ? "整组移出" : "整组加入拼装"}`
+                : `含 ${childCount} 个分支 · 点右侧箭头展开换装`
+              : isDirect
+                ? directOp === "replace"
+                  ? "点击卡片直接覆盖填入页面"
+                  : "点击卡片直接追加到页面"
+                : picked
+                  ? `已在拼装台第 ${orderIndex + 1} 位`
+                  : "点击卡片加入拼装"}
           </small>
           <span className="spacer" />
+          {childCount > 0 && (
+            <button
+              type="button"
+              className="link"
+              onClick={() => toggleMasterExpand(item.id)}
+            >
+              {isExpanded ? "收起分支" : `换装 / 分支 (${childCount})`}
+            </button>
+          )}
           <button
             className="link"
             onClick={() =>
-              sendSingleToPage(item, isDirect ? directOp : "append")
+              childCount > 0
+                ? sendMasterBundleToPage(item, isDirect ? directOp : "append")
+                : sendSingleToPage(item, isDirect ? directOp : "append")
             }
           >
-            {isDirect && directOp === "replace"
-              ? isChar
-                ? `覆盖到${roleTargetLabel}`
-                : "覆盖到页面"
-              : isChar
-                ? `+ 追加到${roleTargetLabel}`
-                : "+ 追加到页面"}
+            {childCount > 0
+              ? isDirect && directOp === "replace"
+                ? isChar
+                  ? `整组覆盖到${roleTargetLabel}`
+                  : "整组覆盖到页面"
+                : isChar
+                  ? `+ 整组追加到${roleTargetLabel}`
+                  : "+ 整组追加到页面"
+              : isDirect && directOp === "replace"
+                ? isChar
+                  ? `覆盖到${roleTargetLabel}`
+                  : "覆盖到页面"
+                : isChar
+                  ? `+ 追加到${roleTargetLabel}`
+                  : "+ 追加到页面"}
           </button>
         </div>
       </section>
@@ -1583,72 +2727,138 @@ export function SnippetWorkbench({
     const picked = orderIndex >= 0;
     const cls = targetClass(item.target);
     const isDirect = workMode === "direct";
+    const childCount = (branchTree.childrenByParent.get(item.id) ?? []).length;
+    const groups = branchTree.groupsByParent.get(item.id) ?? [];
+    const isExpanded =
+      Boolean(expandedMasters[item.id]) ||
+      branchSearchHits.has(item.id) ||
+      attachingMasterId === item.id;
     return (
-      <div
-        key={item.id}
-        className={
-          "snippet-chip-item" +
-          cls +
-          (!isDirect && picked ? " picked" : "") +
-          (item.pinned ? " is-pinned" : "")
-        }
-        title={[
-          item.name,
-          item.subgroup ? `${item.category} / ${item.subgroup}` : item.category,
-          item.content,
-        ].join("\n")}
-      >
-        <button
-          type="button"
-          className="snippet-chip-main"
-          aria-pressed={isDirect ? undefined : picked}
-          aria-label={
-            isDirect
-              ? `放入页面 ${item.name}`
-              : (picked ? "移出拼装 " : "加入拼装 ") + item.name
+      <Fragment key={item.id}>
+        <div
+          className={
+            "snippet-chip-item" +
+            cls +
+            (!isDirect && picked ? " picked" : "") +
+            (item.pinned ? " is-pinned" : "") +
+            (childCount > 0 ? " has-branches" : "") +
+            (isExpanded ? " expanded" : "")
           }
-          onClick={() =>
-            isDirect ? sendSingleToPage(item, directOp) : toggleSelect(item.id)
-          }
+          title={[
+            item.name,
+            item.subgroup
+              ? `${item.category} / ${item.subgroup}`
+              : item.category,
+            childCount > 0
+              ? `分支：${groups.map((g) => `${g.name}(${g.items.length})`).join(" · ")}`
+              : "",
+            item.content,
+          ]
+            .filter(Boolean)
+            .join("\n")}
         >
-          {!isDirect && picked ? (
-            <span className="snippet-chip-order">#{orderIndex + 1}</span>
-          ) : (
-            <span className={"snippet-chip-dot" + cls} aria-hidden="true" />
-          )}
-          <span className="snippet-chip-name">{item.name}</span>
-          {item.pinned && <Star className="snippet-chip-star" />}
-        </button>
-        {!isDirect && (
           <button
             type="button"
-            className="snippet-chip-act send"
-            aria-label={"直接放入页面 " + item.name}
-            title="单独直接追加到生图页"
-            onClick={() => sendSingleToPage(item, "append")}
+            className="snippet-chip-main"
+            aria-pressed={isDirect ? undefined : picked}
+            aria-label={
+              isDirect
+                ? `放入页面 ${item.name}`
+                : (picked ? "移出拼装 " : "加入拼装 ") + item.name
+            }
+            onClick={() =>
+              isDirect
+                ? childCount > 0
+                  ? sendMasterBundleToPage(item, directOp)
+                  : sendSingleToPage(item, directOp)
+                : toggleMasterBundleInAssembly(item)
+            }
           >
-            <ArrowUpRight />
+            {!isDirect && picked ? (
+              <span className="snippet-chip-order">#{orderIndex + 1}</span>
+            ) : (
+              <span className={"snippet-chip-dot" + cls} aria-hidden="true" />
+            )}
+            <span className="snippet-chip-name">{item.name}</span>
+            {childCount > 0 && (
+              <span
+                className="snippet-chip-branch-count"
+                title={`含 ${childCount} 个分支`}
+              >
+                <GitBranch />
+                {childCount}
+              </span>
+            )}
+            {item.pinned && <Star className="snippet-chip-star" />}
           </button>
-        )}
-        <button
-          type="button"
-          className="snippet-chip-act"
-          aria-label={"编辑 " + item.name}
-          title="编辑词块"
-          onClick={() => setEditing(item)}
-        >
-          <Pencil />
-        </button>
-        <button
-          type="button"
-          className="snippet-chip-act del"
-          aria-label={"删除词块 " + item.name}
-          title="删除词块（支持撤销）"
-          onClick={() => deleteSnippet(item, picked)}
-        >
-          <X />
-        </button>
-      </div>
+          <button
+            type="button"
+            className={"snippet-chip-act branch" + (isExpanded ? " on" : "")}
+            aria-expanded={isExpanded}
+            aria-label={
+              childCount > 0
+                ? (isExpanded ? "收起分支 " : "展开分支 ") + item.name
+                : "添加分支 " + item.name
+            }
+            title={
+              childCount > 0
+                ? isExpanded
+                  ? "收起分支面板"
+                  : `展开切换分支（${childCount} 个）`
+                : "为此词块添加或收编分支"
+            }
+            onClick={() => toggleMasterExpand(item.id)}
+          >
+            {childCount > 0 ? (
+              isExpanded ? (
+                <ChevronDown />
+              ) : (
+                <ChevronRight />
+              )
+            ) : (
+              <GitBranch />
+            )}
+          </button>
+          {!isDirect && (
+            <button
+              type="button"
+              className="snippet-chip-act send"
+              aria-label={"直接放入页面 " + item.name}
+              title={
+                childCount > 0
+                  ? "按当前搭配整组追加到生图页"
+                  : "单独直接追加到生图页"
+              }
+              onClick={() =>
+                childCount > 0
+                  ? sendMasterBundleToPage(item, "append")
+                  : sendSingleToPage(item, "append")
+              }
+            >
+              <ArrowUpRight />
+            </button>
+          )}
+          <button
+            type="button"
+            className="snippet-chip-act"
+            aria-label={"编辑 " + item.name}
+            title="编辑词块"
+            onClick={() => setEditing(item)}
+          >
+            <Pencil />
+          </button>
+          <button
+            type="button"
+            className="snippet-chip-act del"
+            aria-label={"删除词块 " + item.name}
+            title="删除词块（支持撤销）"
+            onClick={() => deleteSnippet(item, picked)}
+          >
+            <X />
+          </button>
+        </div>
+        {isExpanded && renderBranchDrawer(item, true)}
+      </Fragment>
     );
   };
 
@@ -1673,7 +2883,12 @@ export function SnippetWorkbench({
     >
       <div className="row title-bar">
         <h2>
-          词块库 <em>{snippets.length}</em>
+          词块库 <em>{branchTree.roots.length}</em>
+          {branchTree.isChildId.size > 0 && (
+            <small className="branch-title-sub">
+              含 {branchTree.isChildId.size} 分支
+            </small>
+          )}
         </h2>
         <span className="spacer" />
         {snippets.length > 0 && (
@@ -1880,6 +3095,7 @@ export function SnippetWorkbench({
                 {assembled.items.map((item, idx) => {
                   const w = weights[item.id] ?? 1;
                   const hasCustomW = Math.abs(w - 1) >= 0.001;
+                  const parentMaster = branchTree.parentById.get(item.id);
                   return (
                     <div
                       key={item.id}
@@ -1888,8 +3104,9 @@ export function SnippetWorkbench({
                       <span className="assembly-index">{idx + 1}</span>
                       <span className="assembly-label">
                         <b>
-                          {item.category}
-                          {item.subgroup ? ` / ${item.subgroup}` : ""}
+                          {parentMaster
+                            ? `${parentMaster.name} / ${branchGroupLabel(item)}`
+                            : `${item.category}${item.subgroup ? ` / ${item.subgroup}` : ""}`}
                         </b>{" "}
                         · {item.name}
                       </span>
@@ -2086,7 +3303,7 @@ export function SnippetWorkbench({
             className={"pill-tab" + (activeCategory === "全部" ? " on" : "")}
             onClick={() => selectCategory("全部")}
           >
-            全部 ({snippets.length})
+            全部 ({branchTree.roots.length})
           </button>
           {categories.map((c) => {
             const count = counts.get(c.name) ?? 0;
@@ -2166,7 +3383,7 @@ export function SnippetWorkbench({
           <input
             ref={searchRef}
             aria-label="搜索词块"
-            placeholder="搜索词块名称、标签、小分组或提示词… (按 / 聚焦)"
+            placeholder="搜索词块名称、分支、标签或提示词… (按 / 聚焦)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

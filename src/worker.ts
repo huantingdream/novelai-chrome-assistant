@@ -36,6 +36,8 @@ import {
   active,
   edit,
   save,
+  attachSnippetsToMaster,
+  detachSnippetFromMaster,
   saveSnippet,
   saveSnippetCategories,
   renameSnippetCategory,
@@ -207,6 +209,31 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
     }
     if (m.op === "saveSnippet") {
       const res = await edit(owner, (u) => saveSnippet(u, m.s));
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "attachSnippets") {
+      const res = await edit(owner, (u) =>
+        attachSnippetsToMaster(
+          u,
+          String(m.parentId ?? ""),
+          Array.isArray(m.snippetIds) ? m.snippetIds.map(String) : [],
+          String(m.branchGroup ?? ""),
+          {
+            syncTarget: Boolean(m.syncTarget),
+            ...(typeof m.branchDefault === "boolean"
+              ? { branchDefault: m.branchDefault }
+              : {}),
+          },
+        ),
+      );
+      scheduleChromeSync();
+      return res;
+    }
+    if (m.op === "detachSnippet") {
+      const res = await edit(owner, (u) =>
+        detachSnippetFromMaster(u, String(m.snippetId ?? "")),
+      );
       scheduleChromeSync();
       return res;
     }

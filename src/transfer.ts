@@ -140,8 +140,21 @@ function takeVersion<T extends Preset | Prefs | Snippet>(
 }
 const label = (name: string, n: number) =>
   name.slice(0, 100) + " · 导入副本" + (n > 1 ? " " + n : "");
-const snippetKey = (s: Pick<Snippet, "category" | "subgroup" | "name">) =>
-  s.category + "\0" + (s.subgroup ?? "") + "\0" + s.name;
+const snippetKey = (
+  s: Pick<
+    Snippet,
+    "category" | "subgroup" | "name" | "parentId" | "branchGroup"
+  >,
+) =>
+  s.category +
+  "\0" +
+  (s.subgroup ?? "") +
+  "\0" +
+  (s.parentId ?? "") +
+  "\0" +
+  (s.branchGroup ?? "") +
+  "\0" +
+  s.name;
 export function prepareImport(local: User, data: Backup, choice: Choices) {
   const foreign = data.owner !== local.owner;
   const wantSnippets = choice.snippets ?? choice.presets;
@@ -221,7 +234,17 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
   }
   if (items.length > 5000) throw Error("合并后预设数超过 5000，请先精简备份");
 
-  const incomingSnippets = wantSnippets ? (data.snippets ?? []) : [];
+  const incomingSnippetsRaw = wantSnippets ? (data.snippets ?? []) : [];
+  const incomingIdSet = new Set(incomingSnippetsRaw.map((s) => s.id));
+  // Import master/top-level snippets before child branches so parentId remapping works cleanly.
+  const incomingSnippets = [
+    ...incomingSnippetsRaw.filter(
+      (s) => !s.parentId || !incomingIdSet.has(s.parentId),
+    ),
+    ...incomingSnippetsRaw.filter((s) =>
+      Boolean(s.parentId && incomingIdSet.has(s.parentId)),
+    ),
+  ];
   const snippets = (local.snippets ?? []).slice();
   const sById = new Map(snippets.map((x, i) => [x.id, i]));
   const sSourceIds = new Set(incomingSnippets.map((s) => s.id));
@@ -235,11 +258,20 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
       x.deleted ? [] : [[snippetKey(x), i] as const],
     ),
   );
+  const sIdMap = new Map<string, string>();
   let snippetAdded = 0,
     snippetUpdated = 0,
     snippetCopied = 0,
     snippetSkipped = 0;
-  for (const x of incomingSnippets) {
+  for (const rawItem of incomingSnippets) {
+    const remappedParent =
+      rawItem.parentId && sIdMap.has(rawItem.parentId)
+        ? sIdMap.get(rawItem.parentId)!
+        : rawItem.parentId;
+    const x =
+      remappedParent !== rawItem.parentId
+        ? sanitizeSnippet({ ...rawItem, parentId: remappedParent })
+        : rawItem;
     const key = snippetKey(x);
     const old = sById.get(x.id) ?? sByName.get(key);
     sByName.delete(key);
@@ -250,15 +282,19 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
         !existing.deleted &&
         sameVersion(existing, { ...x, id: existing.id })
       ) {
+        sIdMap.set(x.id, existing.id);
         snippetSkipped++;
         continue;
       }
       if (choice.strategy === "keep") {
+        sIdMap.set(x.id, existing.id);
         snippetSkipped++;
         continue;
       }
       if (choice.strategy === "replace") {
-        snippets[old] = takeVersion(existing, { ...x, id: existing.id });
+        const replaced = takeVersion(existing, { ...x, id: existing.id });
+        snippets[old] = replaced;
+        sIdMap.set(x.id, replaced.id);
         snippetUpdated++;
         continue;
       }
@@ -269,6 +305,8 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
           snippetKey({
             category: x.category,
             subgroup: x.subgroup,
+            parentId: x.parentId,
+            branchGroup: x.branchGroup,
             name: label(x.name, n),
           }),
         )
@@ -279,11 +317,14 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
               snippetKey({
                 category: x.category,
                 subgroup: x.subgroup,
+                parentId: x.parentId,
+                branchGroup: x.branchGroup,
                 name: label(x.name, n),
               }),
             )!
           ];
         if (sameVersion(copy, { ...x, id: copy.id, name: copy.name })) {
+          sIdMap.set(x.id, copy.id);
           duplicate = true;
           break;
         }
@@ -302,6 +343,7 @@ export function prepareImport(local: User, data: Backup, choice: Choices) {
       };
       snippetCopied++;
     }
+    sIdMap.set(x.id, next.id);
     sUsedNames.set(snippetKey(next), snippets.length);
     snippets.push(next);
     snippetAdded++;

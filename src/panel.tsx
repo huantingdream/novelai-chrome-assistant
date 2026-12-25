@@ -3,6 +3,7 @@ import { PromptBar } from "./prompt-bar.tsx";
 import { PositionGrid } from "./position-grid.tsx";
 import { PngImportPanel } from "./png-import-ui.tsx";
 import { SnippetWorkbench } from "./snippets-ui.tsx";
+import { buildBranchTree } from "./snippets.ts";
 import { AiPromptWorkbench } from "./ai-ui.tsx";
 import { positive } from "./prompt.ts";
 import { Usage } from "./usage-ui.tsx";
@@ -700,8 +701,8 @@ function App() {
     }),
     [tab, setTab] = useState(location.hash === "#settings" ? 3 : 0),
     [settingsSub, setSettingsSub] = useState<SettingsTab>("archive"),
-    [presetView, setPresetView] = useState<"presets" | "snippets" | "ai">(
-      "presets",
+    [presetView, setPresetView] = useState<"snippets" | "ai" | "presets">(
+      "snippets",
     ),
     [query, setQuery] = useState(""),
     [activeGroup, setActiveGroup] = useState<string>("all"),
@@ -1059,22 +1060,13 @@ function App() {
                   aria-label="预设模式"
                 >
                   <button
-                    aria-label="整套预设"
-                    aria-pressed={presetView === "presets"}
-                    className={presetView === "presets" ? "on" : ""}
-                    onClick={() => setPresetView("presets")}
-                  >
-                    <Layers />
-                    预设 ({items.length})
-                  </button>
-                  <button
                     aria-label="词块拼装"
                     aria-pressed={presetView === "snippets"}
                     className={presetView === "snippets" ? "on" : ""}
                     onClick={() => setPresetView("snippets")}
                   >
                     <Blocks />
-                    词块 ({state.snippets?.length ?? 0})
+                    词块 ({buildBranchTree(state.snippets ?? []).roots.length})
                   </button>
                   <button
                     aria-label="AI 转换"
@@ -1084,6 +1076,15 @@ function App() {
                   >
                     <Sparkles />
                     AI 转换
+                  </button>
+                  <button
+                    aria-label="整套预设"
+                    aria-pressed={presetView === "presets"}
+                    className={presetView === "presets" ? "on" : ""}
+                    onClick={() => setPresetView("presets")}
+                  >
+                    <Layers />
+                    预设 ({items.length})
                   </button>
                 </div>
                 {presetView === "ai" ? (

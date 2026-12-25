@@ -117,12 +117,80 @@ export function saveSnippet(u: User, input: Snippet) {
   const list = u.snippets ?? [];
   const v = list.find((x) => x.id === s.id);
   if (v && s.rev !== v.rev) throw Error("此词块已更新，请重新打开后编辑");
+  if (!s.deleted && s.parentId) {
+    const parent = list.find((x) => !x.deleted && x.id === s.parentId);
+    if (!parent) throw Error("所选主词块不存在或已删除");
+    if (parent.parentId) throw Error("不能将词块归属到另一个分支词块下");
+    const hasChildren = list.some((x) => !x.deleted && x.parentId === s.id);
+    if (hasChildren)
+      throw Error("该词块已包含下属分支，无法再归属到其他主词块");
+  }
   const now = Date.now();
   const created = v ? v.createdAt : now;
   if (created) s.createdAt = created;
   else delete s.createdAt;
   s.updatedAt = now;
   u.snippets = [change(s), ...list.filter((x) => x.id !== s.id)];
+}
+export function attachSnippetsToMaster(
+  u: User,
+  parentId: string,
+  snippetIds: string[],
+  branchGroup: string,
+  options?: { syncTarget?: boolean; branchDefault?: boolean },
+) {
+  const list = u.snippets ?? [];
+  const parent = list.find((x) => !x.deleted && x.id === parentId);
+  if (!parent) throw Error("目标主词块不存在或已删除");
+  if (parent.parentId) throw Error("分支词块不能作为主词块收编其他词块");
+  const cleanGroup = branchGroup.trim();
+  if (!cleanGroup) throw Error("请填写分支分组名称");
+  if (cleanGroup.length > 40) throw Error("分支分组名称最多 40 个字");
+
+  const idSet = new Set(snippetIds.filter((id) => id && id !== parentId));
+  if (!idSet.size) throw Error("请至少选择一个要收编的词块");
+
+  const parentsWithChildren = new Set(
+    list
+      .filter((x) => !x.deleted && x.parentId)
+      .map((x) => x.parentId as string),
+  );
+  const now = Date.now();
+  let updatedCount = 0;
+  u.snippets = list.map((s) => {
+    if (s.deleted || !idSet.has(s.id)) return s;
+    if (parentsWithChildren.has(s.id))
+      throw Error(`词块「${s.name}」已包含下属分支，无法被收编`);
+    const next: Snippet = sanitizeSnippet({
+      ...s,
+      parentId,
+      branchGroup: cleanGroup,
+      ...(options?.branchDefault !== undefined
+        ? { branchDefault: options.branchDefault || undefined }
+        : {}),
+      ...(options?.syncTarget ? { target: parent.target } : {}),
+      updatedAt: now,
+    });
+    updatedCount++;
+    return change(next);
+  });
+  if (!updatedCount) throw Error("未找到可收编的词块");
+  return updatedCount;
+}
+export function detachSnippetFromMaster(u: User, snippetId: string) {
+  const list = u.snippets ?? [];
+  const target = list.find((x) => !x.deleted && x.id === snippetId);
+  if (!target) throw Error("未找到对应词块");
+  if (!target.parentId) return;
+  const now = Date.now();
+  const next: Snippet = sanitizeSnippet({
+    ...target,
+    parentId: undefined,
+    branchGroup: undefined,
+    branchDefault: undefined,
+    updatedAt: now,
+  });
+  u.snippets = list.map((s) => (s.id === snippetId ? change(next) : s));
 }
 export function saveSnippetCategories(u: User, categories: SnippetCategory[]) {
   const parsed = snippetCategory.array().max(64).parse(categories);

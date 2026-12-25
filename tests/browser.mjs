@@ -123,6 +123,20 @@ try {
   await page.waitForTimeout(300);
   await panel.bringToFront();
   await panel.goto(ext);
+  // v1.14.0: Snippet workbench is first and default; full presets tab is placed last
+  await panel.getByRole("tablist", { name: "预设模式" }).waitFor();
+  const subTabs = await panel
+    .getByRole("tablist", { name: "预设模式" })
+    .getByRole("button")
+    .evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")));
+  assert.deepEqual(subTabs, ["词块拼装", "AI 转换", "整套预设"]);
+  assert.equal(
+    await panel
+      .getByRole("button", { name: "词块拼装" })
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  await panel.getByRole("button", { name: "整套预设", exact: true }).click();
   await panel.getByText("从页面保存", { exact: true }).first().waitFor();
   await snap(panel, "empty");
   const press = (s) =>
@@ -262,6 +276,7 @@ try {
     "20",
   );
   await panel.reload();
+  await panel.getByRole("button", { name: "整套预设", exact: true }).click();
   await panel.getByText("海岸水彩", { exact: true }).waitFor();
   await snap(panel, "presets");
   console.log("preset read / apply / reload OK");
@@ -318,6 +333,7 @@ try {
     });
     await send("save", { p });
     await panel.reload();
+    await panel.getByRole("button", { name: "整套预设", exact: true }).click();
     await press("重新应用");
     await status();
     await page.bringToFront();
@@ -369,6 +385,7 @@ try {
     await panel.bringToFront();
     await send("save", { p: { ...saved, mode: "lock" } });
     await panel.reload();
+    await panel.getByRole("button", { name: "整套预设", exact: true }).click();
     await press("重新应用");
     await page.bringToFront();
     await panel
@@ -1119,7 +1136,7 @@ try {
     );
     await press("取消编辑");
     // Verify preset list compact view, pinning, and group filtering with many presets
-    await panel.getByRole("button", { name: "整套预设" }).click();
+    await panel.getByRole("button", { name: "整套预设", exact: true }).click();
     for (let idx = 1; idx <= 6; idx++) {
       await send("save", {
         owner: u.owner,
@@ -1135,6 +1152,7 @@ try {
       });
     }
     await panel.reload();
+    await panel.getByRole("button", { name: "整套预设", exact: true }).click();
     await panel.locator(".preset-compact-list").waitFor();
     const compactTitles = await panel
       .locator(".preset-row-title")
@@ -1437,6 +1455,182 @@ try {
     console.log("v1.11.1 compact chip delete/undo and direct-to-page mode OK");
     console.log(
       "v1.11.0 clean minimalist prompt cards (title, auto-custom on edit, copy, X delete, zero polling) OK",
+    );
+
+    // v1.14.0 E2E: Master-Branch snippet hierarchy (character master + exclusive outfits/hair/negative,
+    // batch attach existing snippets, single-select swap, live assembly sync, search auto-expand,
+    // multi-slot independent page cards, and detach)
+    await panel.getByRole("button", { name: "切换为词块卡片视图" }).click();
+    await panel
+      .getByRole("button", { name: "全部", exact: false })
+      .first()
+      .click();
+
+    // Create master character snippet + two standalone outfit snippets first
+    await createSnippet(
+      "艾莉丝本体",
+      "人物词",
+      "1girl, alice, silver hair, blue eyes",
+      "人物正向",
+    );
+    await createSnippet(
+      "艾莉丝校服",
+      "人物词",
+      "alice academy uniform, red ribbon",
+      "人物正向",
+    );
+    await createSnippet(
+      "艾莉丝礼服",
+      "人物词",
+      "alice white gown, lace gloves",
+      "人物正向",
+    );
+
+    // Expand master snippet and batch-attach the two existing outfit snippets under "服装"
+    await panel
+      .getByRole("button", { name: "为词块添加分支 艾莉丝本体" })
+      .click();
+    await panel.getByRole("button", { name: "收编已有" }).click();
+    await panel.getByLabel("收编目标分支分组").fill("服装");
+    await panel.getByRole("option", { name: /艾莉丝校服/ }).click();
+    await panel.getByRole("option", { name: /艾莉丝礼服/ }).click();
+    await panel.getByRole("button", { name: /收编已选 \(2\)/ }).click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /已将 2 个词块收编到「艾莉丝本体 \/ 服装」/ })
+      .waitFor();
+
+    // Add a default hair branch and a default exclusive negative branch directly under master
+    await panel.getByRole("button", { name: "新建分支", exact: true }).click();
+    await panel.getByLabel("词块名称").fill("双马尾");
+    await panel.getByLabel("分支分组名").fill("发型");
+    await panel.getByLabel(/设为「发型」默认搭配/).check();
+    await panel.getByLabel("词块提示词内容").fill("twintails, long hair");
+    await press("保存词块");
+    await panel.getByRole("status").filter({ hasText: "词块已保存" }).waitFor();
+
+    await panel.getByRole("button", { name: "专属反向", exact: true }).click();
+    await panel.getByLabel("词块名称").fill("艾莉丝防崩");
+    await panel.getByLabel("词块提示词内容").fill("wrong eye color, extra bow");
+    await press("保存词块");
+    await panel.getByRole("status").filter({ hasText: "词块已保存" }).waitFor();
+    await panel.getByRole("button", { name: "专属反向 艾莉丝防崩" }).waitFor();
+
+    // Child branches are folded inside master (not cluttering outer root list)
+    assert.equal(
+      await panel
+        .locator(".snippet-card")
+        .filter({ hasText: "艾莉丝校服" })
+        .count(),
+      1, // only inside expanded 艾莉丝本体 card, not a separate outer card
+    );
+
+    // Collapse master, then search for hidden branch "艾莉丝礼服" -> auto-expands master & highlights hit
+    await panel.getByRole("button", { name: "收起分支 艾莉丝本体" }).click();
+    await panel.getByLabel("搜索词块").fill("艾莉丝礼服");
+    await panel
+      .locator(".branch-chip.search-hit")
+      .filter({ hasText: "艾莉丝礼服" })
+      .waitFor();
+    await panel.getByLabel("清空词块搜索").click();
+
+    // Expand master, pick outfit (single-select mutex swap), and sync with assembly tray
+    await panel.getByRole("button", { name: "展开分支 艾莉丝本体" }).click();
+    await panel.getByRole("button", { name: "服装 艾莉丝校服" }).click();
+    assert.equal(
+      await panel
+        .getByRole("button", { name: "服装 艾莉丝校服" })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+    await panel.getByRole("button", { name: "服装 艾莉丝礼服" }).click();
+    assert.equal(
+      await panel
+        .getByRole("button", { name: "服装 艾莉丝校服" })
+        .getAttribute("aria-pressed"),
+      "false",
+    );
+    assert.equal(
+      await panel
+        .getByRole("button", { name: "服装 艾莉丝礼服" })
+        .getAttribute("aria-pressed"),
+      "true",
+    );
+
+    // Clear previous assembly selection, then add master bundle & live-swap outfit back to 校服
+    const clearBtn = panel.getByRole("button", { name: "清空", exact: true });
+    if (await clearBtn.count()) await clearBtn.click();
+    await panel.getByRole("button", { name: "整组加入拼装台" }).click();
+    assert.match(
+      await panel.getByLabel("人物正向拼接预览", { exact: true }).innerText(),
+      /alice white gown, lace gloves/,
+    );
+    assert.match(
+      await panel.getByLabel("人物反向拼接预览", { exact: true }).innerText(),
+      /wrong eye color, extra bow/,
+    );
+    await panel.getByRole("button", { name: "服装 艾莉丝校服" }).click();
+    const charPreview = await panel
+      .getByLabel("人物正向拼接预览", { exact: true })
+      .innerText();
+    assert.match(charPreview, /alice academy uniform, red ribbon/);
+    assert.ok(!charPreview.includes("alice white gown"));
+
+    // Inject synthetic character box to verify multi-slot independent cards for master + branches + exclusive negative
+    await page.evaluate(() => {
+      document.getElementById("test-char-box")?.remove();
+      const box = document.createElement("div");
+      box.id = "test-char-box";
+      box.className = "character-prompt-input";
+      box.innerHTML =
+        '<input value="Alice"><div contenteditable="true" class="ProseMirror"><p>standing</p></div><div contenteditable="true" class="ProseMirror"><p><br class="ProseMirror-trailingBreak"></p></div>';
+      document.body.append(box);
+    });
+
+    // Send bundle directly to page in replace mode -> independent cards in character positive & negative slots
+    await panel.getByRole("tab", { name: "直放页面" }).click();
+    await panel.getByRole("tab", { name: "覆盖" }).click();
+    await panel
+      .locator(".branch-drawer")
+      .getByRole("button", { name: /整组覆盖到角色 #1/ })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /艾莉丝本体 \+ 艾莉丝校服 \+ 双马尾 \+ 艾莉丝防崩/ })
+      .waitFor();
+    await page.bringToFront();
+    await page
+      .locator('[data-nai-blocks-slot="character:0"]')
+      .getByLabel("块标题 艾莉丝本体")
+      .waitFor();
+    await page
+      .locator('[data-nai-blocks-slot="character:0"]')
+      .getByLabel("块标题 艾莉丝校服")
+      .waitFor();
+    await page
+      .locator('[data-nai-blocks-slot="character:0"]')
+      .getByLabel("块标题 双马尾")
+      .waitFor();
+    assert.equal(
+      await readBlockLines(page.locator("#test-char-box .ProseMirror").nth(1)),
+      "wrong eye color, extra bow",
+    );
+    await page.evaluate(() =>
+      document.getElementById("test-char-box")?.remove(),
+    );
+
+    // Detach one branch back to independent snippet and restore panel mode/draft
+    await panel.bringToFront();
+    await panel.getByRole("button", { name: "移出主词块 艾莉丝礼服" }).click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /已将「艾莉丝礼服」移出主词块/ })
+      .waitFor();
+    await panel.getByRole("tab", { name: "多选拼装" }).click();
+    await fillRawPrompt("keep this draft");
+    await panel.bringToFront();
+    console.log(
+      "v1.14.0 master-branch snippets (fold, batch attach, mutex swap, live assembly, multi-slot cards, search) OK",
     );
 
     // Verify 320px narrow viewport has zero horizontal overflow

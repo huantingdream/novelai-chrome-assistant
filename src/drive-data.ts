@@ -16,6 +16,10 @@ export function redactSnippet(s: Snippet): Snippet {
         category: "已删除",
         subgroup: undefined,
         pinned: undefined,
+        parentId: undefined,
+        branchGroup: undefined,
+        branchDefault: undefined,
+        branchModes: undefined,
         content: "",
       })
     : sanitizeSnippet(s);

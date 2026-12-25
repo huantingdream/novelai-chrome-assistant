@@ -104,6 +104,8 @@ export const snippetCategory = z.object({
   subgroups: categoryName.array().max(64).optional(),
 });
 export type SnippetCategory = z.infer<typeof snippetCategory>;
+export const branchMode = z.enum(["single", "multi"]);
+export type BranchMode = z.infer<typeof branchMode>;
 export const snippet = z.object({
   id: z.uuid(),
   name,
@@ -112,6 +114,13 @@ export const snippet = z.object({
   target: snippetTarget,
   content: text,
   pinned: z.boolean().optional(),
+  parentId: z.uuid().optional(),
+  branchGroup: z.string().trim().max(40).optional(),
+  branchDefault: z.boolean().optional(),
+  branchModes: z
+    .record(z.string().trim().min(1).max(40), branchMode)
+    .refine((v) => Object.keys(v).length <= 32)
+    .optional(),
   rev: z.uuid(),
   history: z.uuid().array().max(2048),
   deleted: z.boolean().optional(),

@@ -3,15 +3,24 @@ import assert from "node:assert/strict";
 import {
   allCategories,
   assembleSnippets,
+  buildBranchTree,
+  defaultBranchMode,
+  defaultBranchSelection,
   freshSnippet,
   mergePromptText,
+  negativeTargetForMaster,
   normalizePromptLines,
   presetFromAssembly,
+  resolveMasterBundle,
   sanitizeSnippet,
   subgroupsForCategory,
+  toggleBranchInSelection,
 } from "../src/snippets.ts";
+import { buildSnippetSpecs } from "../src/page-blocks.ts";
 import { defaults, change, type Snippet } from "../src/model.ts";
 import {
+  attachSnippetsToMaster,
+  detachSnippetFromMaster,
   saveSnippet,
   saveSnippetCategories,
   renameSnippetCategory,
@@ -402,4 +411,264 @@ test("assembleSnippets applies temporary per-snippet weights and snippet pinned 
   const redacted = redactSnippet({ ...s1, deleted: true });
   assert.equal(redacted.pinned, undefined);
   assert.equal(redacted.content, "");
+});
+
+test("master-branch hierarchy: tree building, orphan safety, single/multi toggle, defaults, and multi-slot specs", () => {
+  const alice: Snippet = {
+    ...makeSnippet(
+      "艾莉丝",
+      "人物词",
+      "1girl, alice, silver hair, blue eyes",
+      "character",
+    ),
+    branchModes: { 配饰: "multi" },
+  };
+  const uniform: Snippet = {
+    ...makeSnippet(
+      "学院制服",
+      "人物词",
+      "alice academy uniform, red ribbon",
+      "character",
+    ),
+    parentId: alice.id,
+    branchGroup: "服装",
+    branchDefault: true,
+  };
+  const dress: Snippet = {
+    ...makeSnippet("礼服", "人物词", "white evening gown, lace", "character"),
+    parentId: alice.id,
+    branchGroup: "服装",
+  };
+  const twintails: Snippet = {
+    ...makeSnippet("双马尾", "人物词", "twintails", "character"),
+    parentId: alice.id,
+    branchGroup: "发型",
+    branchDefault: true,
+  };
+  const glasses: Snippet = {
+    ...makeSnippet("眼镜", "人物词", "glasses", "character"),
+    parentId: alice.id,
+    branchGroup: "配饰",
+  };
+  const ribbon: Snippet = {
+    ...makeSnippet("发带", "人物词", "hair ribbon", "character"),
+    parentId: alice.id,
+    branchGroup: "配饰",
+    branchDefault: true,
+  };
+  const negFix: Snippet = {
+    ...makeSnippet(
+      "专属防崩",
+      "人物词",
+      "extra bangs, wrong eye color",
+      "characterNegative",
+    ),
+    parentId: alice.id,
+    branchGroup: "专属反向",
+    branchDefault: true,
+  };
+  // Orphan branch pointing to a missing/deleted parent safely surfaces as top-level
+  const orphan: Snippet = {
+    ...makeSnippet("孤儿分支", "人物词", "orphan tag", "character"),
+    parentId: crypto.randomUUID(),
+    branchGroup: "服装",
+  };
+
+  const all = [
+    alice,
+    uniform,
+    dress,
+    twintails,
+    glasses,
+    ribbon,
+    negFix,
+    orphan,
+  ];
+  const tree = buildBranchTree(all);
+  assert.deepEqual(
+    tree.roots.map((s) => s.name),
+    ["艾莉丝", "孤儿分支"],
+  );
+  assert.equal(tree.isChildId.size, 6);
+  assert.equal(tree.parentById.get(uniform.id)?.id, alice.id);
+
+  const groups = tree.groupsByParent.get(alice.id)!;
+  assert.deepEqual(
+    groups.map((g) => [g.name, g.mode]),
+    [
+      ["服装", "single"],
+      ["发型", "single"],
+      ["配饰", "multi"],
+      ["专属反向", "multi"],
+    ],
+  );
+  assert.equal(defaultBranchMode("服装"), "single");
+  assert.equal(defaultBranchMode("专属反向"), "multi");
+  assert.equal(negativeTargetForMaster("character"), "characterNegative");
+  assert.equal(negativeTargetForMaster("positive"), "negative");
+
+  // Default bundle picks default uniform, twintails, ribbon, and negative fix
+  const defaultsPicked = defaultBranchSelection(alice, groups);
+  assert.deepEqual(defaultsPicked, [
+    uniform.id,
+    twintails.id,
+    ribbon.id,
+    negFix.id,
+  ]);
+
+  // Single-select group swaps outfit in-place without scrambling order
+  const swapped = toggleBranchInSelection(
+    [alice.id, uniform.id, twintails.id],
+    dress,
+    [uniform, dress],
+    "single",
+  );
+  assert.deepEqual(swapped, [alice.id, dress.id, twintails.id]);
+  // Clicking selected single item again deselects it
+  const deselected = toggleBranchInSelection(
+    swapped,
+    dress,
+    [uniform, dress],
+    "single",
+  );
+  assert.deepEqual(deselected, [alice.id, twintails.id]);
+
+  // Multi-select group stacks items
+  const stacked = toggleBranchInSelection(
+    defaultsPicked,
+    glasses,
+    [glasses, ribbon],
+    "multi",
+  );
+  assert.ok(stacked.includes(ribbon.id) && stacked.includes(glasses.id));
+
+  // Resolving bundle & building specs keeps each block independent and routes negative fix to characterNegative
+  const bundle = resolveMasterBundle(alice, defaultsPicked, groups);
+  assert.deepEqual(
+    bundle.map((x) => x.name),
+    ["艾莉丝", "学院制服", "双马尾", "发带", "专属防崩"],
+  );
+  const assembled = assembleSnippets(
+    bundle.map((x) => x.id),
+    bundle,
+  );
+  assert.equal(
+    assembled.character,
+    "1girl, alice, silver hair, blue eyes,\nalice academy uniform, red ribbon,\ntwintails,\nhair ribbon",
+  );
+  assert.equal(assembled.characterNegative, "extra bangs, wrong eye color");
+  const specs = buildSnippetSpecs(assembled.items);
+  assert.deepEqual(
+    specs.character.map((b) => b.label),
+    ["艾莉丝", "学院制服", "双马尾", "发带"],
+  );
+  assert.deepEqual(
+    specs.characterNegative.map((b) => b.label),
+    ["专属防崩"],
+  );
+});
+
+test("master-branch DB attach/detach, anti-cycle, tombstone redaction, and backup parentId remapping", () => {
+  const u = makeUser();
+  const alice = makeSnippet("艾莉丝", "人物词", "1girl, alice", "character");
+  const bob = makeSnippet("小红", "人物词", "1girl, crimson", "character");
+  const aUniform = makeSnippet("学院制服", "服装", "blue blazer", "positive");
+  const bUniform = makeSnippet(
+    "学院制服",
+    "服装",
+    "red sailor uniform",
+    "character",
+  );
+  saveSnippet(u, alice);
+  saveSnippet(u, bob);
+  saveSnippet(u, aUniform);
+  saveSnippet(u, bUniform);
+
+  // Batch attach existing snippet with target sync
+  const count = attachSnippetsToMaster(u, alice.id, [aUniform.id], "服装", {
+    syncTarget: true,
+    branchDefault: true,
+  });
+  assert.equal(count, 1);
+  const attachedA = u.snippets!.find((x) => x.id === aUniform.id)!;
+  assert.equal(attachedA.parentId, alice.id);
+  assert.equal(attachedA.branchGroup, "服装");
+  assert.equal(attachedA.branchDefault, true);
+  assert.equal(attachedA.target, "character");
+
+  attachSnippetsToMaster(u, bob.id, [bUniform.id], "服装");
+
+  // Anti-nesting: cannot attach a master that already has children, nor attach onto a child
+  assert.throws(
+    () => attachSnippetsToMaster(u, bob.id, [alice.id], "其他"),
+    /已包含下属分支/,
+  );
+  assert.throws(
+    () => attachSnippetsToMaster(u, aUniform.id, [bob.id], "其他"),
+    /分支词块不能作为主词块/,
+  );
+
+  // Self-loop is stripped by sanitizeSnippet
+  const selfLoop = sanitizeSnippet({
+    ...alice,
+    parentId: alice.id,
+    branchGroup: "服装",
+    branchDefault: true,
+  });
+  assert.equal(selfLoop.parentId, undefined);
+  assert.equal(selfLoop.branchGroup, undefined);
+  assert.equal(selfLoop.branchDefault, undefined);
+
+  // Tombstone redaction strips private branch metadata
+  const deletedBranch = change({
+    ...attachedA,
+    branchGroup: "机密服装组",
+    deleted: true,
+  });
+  const redacted = redactSnippet(deletedBranch);
+  assert.equal(redacted.parentId, undefined);
+  assert.equal(redacted.branchGroup, undefined);
+  assert.equal(redacted.branchDefault, undefined);
+  assert.equal(redacted.branchModes, undefined);
+
+  // Backup round-trip: two characters with same-named "学院制服" never collide;
+  // importing as copies remaps child parentId to the newly minted master copy!
+  const raw = backup(u, []);
+  const parsed = readBackup(raw);
+  assert.equal(parsed.snippets?.length, 4);
+
+  // Modify local alice so "both" strategy creates a copy with a new ID
+  const localTarget = makeUser([
+    change({ ...alice, content: "1girl, alice modified locally" }),
+  ]);
+  const imported = prepareImport(localTarget, parsed, {
+    presets: false,
+    snippets: true,
+    settings: false,
+    stats: false,
+    selected: false,
+    foreign: false,
+    strategy: "both",
+  });
+  assert.equal(imported.snippetAdded, 4);
+  assert.equal(imported.snippetCopied, 1);
+  const allImported = imported.next.snippets!;
+  const copiedAlice = allImported.find((s) => /艾莉丝 · 导入副本/.test(s.name));
+  assert.ok(copiedAlice);
+  const remappedChild = allImported.find(
+    (s) => s.name === "学院制服" && s.content === "blue blazer",
+  );
+  assert.equal(remappedChild?.parentId, copiedAlice.id);
+  const bobCopy = allImported.find((s) => s.name === "小红");
+  const bobChild = allImported.find(
+    (s) => s.name === "学院制服" && s.content === "red sailor uniform",
+  );
+  assert.equal(bobChild?.parentId, bobCopy?.id);
+
+  // Detach restores independent top-level snippet
+  detachSnippetFromMaster(u, aUniform.id);
+  const detached = u.snippets!.find((x) => x.id === aUniform.id)!;
+  assert.equal(detached.parentId, undefined);
+  assert.equal(detached.branchGroup, undefined);
+  assert.equal(detached.branchDefault, undefined);
 });
