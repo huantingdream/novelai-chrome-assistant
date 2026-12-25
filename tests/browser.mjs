@@ -1615,9 +1615,55 @@ try {
       await readBlockLines(page.locator("#test-char-box .ProseMirror").nth(1)),
       "wrong eye color, extra bow",
     );
-    await page.evaluate(() =>
-      document.getElementById("test-char-box")?.remove(),
+
+    // v1.14.1 E2E: Dynamically adding a 2nd character on NovelAI page auto-surfaces "角色 #2"
+    // in the side panel role bar & drawer, and writing targets character:1 without touching character:0
+    await page.evaluate(() => {
+      document.getElementById("test-char-box-2")?.remove();
+      const box2 = document.createElement("div");
+      box2.id = "test-char-box-2";
+      box2.className = "character-prompt-input";
+      box2.innerHTML =
+        '<input value="Bob"><div contenteditable="true" class="ProseMirror"><p>sitting</p></div><div contenteditable="true" class="ProseMirror"><p><br class="ProseMirror-trailingBreak"></p></div>';
+      document.body.append(box2);
+    });
+    await panel.bringToFront();
+    const roleBar = panel.getByRole("group", { name: "目标角色选择" });
+    await roleBar.getByRole("button", { name: /角色 #2/ }).waitFor();
+    await roleBar.getByRole("button", { name: /角色 #2/ }).click();
+    await panel
+      .locator(".branch-drawer")
+      .getByRole("button", { name: /整组覆盖到角色 #2/ })
+      .click();
+    await panel
+      .getByRole("status")
+      .filter({ hasText: /覆盖填入角色 #2/ })
+      .waitFor();
+    await page.bringToFront();
+    await page
+      .locator('[data-nai-blocks-slot="character:1"]')
+      .getByLabel("块标题 艾莉丝本体")
+      .waitFor();
+    await page
+      .locator('[data-nai-blocks-slot="character:1"]')
+      .getByLabel("块标题 艾莉丝校服")
+      .waitFor();
+    assert.equal(
+      await readBlockLines(
+        page.locator("#test-char-box-2 .ProseMirror").nth(1),
+      ),
+      "wrong eye color, extra bow",
     );
+    // Role #1 remains intact
+    await page
+      .locator('[data-nai-blocks-slot="character:0"]')
+      .getByLabel("块标题 艾莉丝本体")
+      .waitFor();
+    await page.evaluate(() => {
+      document.getElementById("test-char-box")?.remove();
+      document.getElementById("test-char-box-2")?.remove();
+    });
+    console.log("v1.14.1 live page role detection & character #2 placement OK");
 
     // Detach one branch back to independent snippet and restore panel mode/draft
     await panel.bringToFront();

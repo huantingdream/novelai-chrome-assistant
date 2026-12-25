@@ -2914,6 +2914,105 @@ fieldset.app-body:disabled button:not([disabled]) {
   height: 26px;
 }
 
+/* Global & Drawer Character Role Target Switcher */
+.role-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+}
+
+.role-bar.compact {
+  margin: 2px 0 0;
+  padding: 5px 7px;
+  background: var(--surface-1);
+}
+
+.role-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.role-bar-label svg {
+  width: 12px;
+  height: 12px;
+  color: var(--violet);
+}
+
+.role-bar-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.role-pill {
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease,
+    color 0.14s ease;
+}
+
+.role-pill:hover:not(:disabled) {
+  border-color: var(--violet);
+}
+
+.role-pill.on {
+  background: var(--violet-tonal);
+  border-color: var(--violet);
+  color: var(--violet);
+  font-weight: 600;
+}
+
+.role-pill.new-role {
+  border-style: dashed;
+  color: var(--muted);
+}
+
+.role-pill.new-role.on {
+  border-style: solid;
+  color: var(--violet);
+}
+
+.role-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--violet);
+  flex: none;
+}
+
+.role-pill-name {
+  font-weight: 400;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* Assembly Weight Stepper */
 .weight-stepper {
   display: inline-flex;

@@ -5,6 +5,7 @@ import {
   visibleMeter,
   quote,
   readPageQuote,
+  readPageRoles,
   ready,
   apply,
   applyPromptParts,
@@ -85,6 +86,7 @@ function install() {
       if (m.op === "verify") return api("verify");
       if (m.op === "present") return { ready: ready() };
       if (m.op === "quote") return readPageQuote();
+      if (m.op === "roles") return readPageRoles();
       if (m.op === "ping") {
         await scan(true);
         return { ready: true };
@@ -527,9 +529,18 @@ function install() {
     },
     true,
   );
+  let seenRoles = "";
   async function scan(force = false) {
     if (!chrome.runtime?.id || !isImagePage(location.pathname) || !ready())
       return;
+    const roleInfo = readPageRoles();
+    const roleSig = JSON.stringify(roleInfo);
+    if (force || roleSig !== seenRoles) {
+      seenRoles = roleSig;
+      chrome.runtime
+        .sendMessage({ op: "pageRoles", roles: roleInfo })
+        .catch(() => {});
+    }
     const login = Array.from(document.querySelectorAll("button")).some(
       (b) =>
         b.offsetWidth &&

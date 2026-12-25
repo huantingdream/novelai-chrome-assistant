@@ -1,3 +1,10 @@
+# 1.14.1 验收记录
+
+- **多角色槽位实时感知与全模式目标角色直选**：更新 `src/dom.ts`、`src/content.ts`、`src/worker.ts`、`src/snippets-ui.tsx` 与 `src/style.css`：
+  - 新增纯只读 `readPageRoles()` 与内容脚本 `op: "roles"` / `pageRoles` 实时变更推送，用户在 NovelAI 生图页新增第 2 个、第 3 个角色框后，侧栏无需刷新即可自动显示对应的「角色 #2」「角色 #3」切换按钮（带在线圆点与角色名称提示）；同时为 `addRole()` 补充「Add Character」按钮文本兜底匹配。
+  - 在词块库顶部提供全模式（「直放页面」与「多选拼装」通用）的「人物目标」快捷切换胶囊条，并在主词块展开抽屉底部同步提供快捷目标角色切换；选择「＋ 新角色」并成功创建写入后自动落位至新创建的角色编号，方便继续向该角色追加词块。
+- **自动化验证**：类型检查（`npm run check`）、87 项单元测试及隔离 Chrome 全量 E2E 回归（`EXPECT_EXT_ID=oailaiopllcclpndpepgjncffpadlgim` + `TEST_DAV=1`，新增动态在页面添加第 2 个角色框后侧栏自动浮现「角色 #2」、点击切换并整组写入 `character:1` 独立卡片块且完整保留角色 #1 内容回归）全部通过。真实 NovelAI 线上页面新增角色实操待用户加载新版后实测；未触碰用户网页草稿与真实云端数据。
+
 # 1.14.0 验收记录
 
 - **词块主分结构与可替换专属分支**：更新 `src/model.ts`、`src/snippets.ts`、`src/db.ts`、`src/worker.ts`、`src/drive-data.ts`、`src/transfer.ts`、`src/snippets-ui.tsx` 与 `src/style.css`：

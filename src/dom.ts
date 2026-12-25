@@ -153,6 +153,13 @@ export function quote() {
   const match = label.match(/([\d,]+)\s*Anlas/i);
   return match ? Number(match[1].replace(/,/g, "")) : undefined;
 }
+export function readPageRoles(): { count: number; names: string[] } {
+  const list = roles();
+  return {
+    count: list.length,
+    names: list.map((r) => value(r.querySelector("input")).trim()),
+  };
+}
 export function readPageQuote(): { cost?: number; batchSize: number } {
   const b = generate();
   const label = value(b);
@@ -322,13 +329,17 @@ async function addRole(prompt: string) {
   const before = roles().length;
   for (let i = 0; i < 5 && parent && !parent.querySelector("button"); i++)
     parent = parent.parentElement ?? undefined;
-  if (
-    !parent ||
-    !parent.querySelector("button") ||
-    parent.querySelectorAll("button").length > 8
-  )
-    return false;
-  parent.querySelector("button")!.click();
+  const triggerBtn =
+    parent &&
+    parent.querySelector("button") &&
+    parent.querySelectorAll("button").length <= 8
+      ? parent.querySelector("button")!
+      : exact(
+          "button",
+          /^\+?\s*(Add Character|添加角色|新增角色|キャラクターを追加)$/i,
+        );
+  if (!triggerBtn) return false;
+  triggerBtn.click();
   await sleep();
   const re = /^\s*(1?girl|female)\b/i.test(prompt)
     ? /^Female$/i

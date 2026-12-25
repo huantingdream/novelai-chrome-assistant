@@ -328,6 +328,8 @@ async function handle(m: any, s: chrome.runtime.MessageSender): Promise<any> {
       isImagePage(new URL(s.url).pathname)
     )
       return verify(s.tab.id, s.documentId, s.tab.windowId);
+    if (m.op === "pageRoles" && isImagePage(new URL(s.url).pathname))
+      return true;
     if (m.op === "visible" && isImagePage(new URL(s.url).pathname)) {
       const meter = reading.parse(m.meter);
       if (verified && owner !== "local") await monitor({ op: "meter", meter });

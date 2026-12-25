@@ -1457,6 +1457,77 @@ function AttachBranchPanel({
   );
 }
 
+function RoleTargetBar({
+  pageRoles,
+  roleIndex,
+  onSelect,
+  compact,
+}: {
+  pageRoles: { count: number; names: string[] };
+  roleIndex: number;
+  onSelect: (index: number) => void;
+  compact?: boolean;
+}) {
+  const slotCount = Math.min(
+    22,
+    Math.max(1, pageRoles.count, roleIndex >= 0 ? roleIndex + 1 : 1),
+  );
+  return (
+    <div
+      className={"role-bar" + (compact ? " compact" : "")}
+      role="group"
+      aria-label={compact ? "快捷选择目标角色" : "目标角色选择"}
+    >
+      <span className="role-bar-label">
+        <UserRound />
+        {compact ? "放入目标" : "人物目标"}
+      </span>
+      <div className="role-bar-pills">
+        {Array.from({ length: slotCount }, (_, i) => {
+          const exists = i < pageRoles.count;
+          const rawName = (pageRoles.names[i] ?? "").trim();
+          const shortName =
+            rawName.length > 8 ? rawName.slice(0, 8) + "…" : rawName;
+          const active = roleIndex === i;
+          return (
+            <button
+              key={i}
+              type="button"
+              aria-pressed={active}
+              className={
+                "role-pill" + (active ? " on" : "") + (exists ? " live" : "")
+              }
+              title={
+                exists
+                  ? rawName
+                    ? `页面已有角色 #${i + 1}（${rawName}）`
+                    : `页面已有角色 #${i + 1}`
+                  : `角色 #${i + 1}（页面尚未创建，放入时自动新建）`
+              }
+              onClick={() => onSelect(i)}
+            >
+              {exists && <span className="role-live-dot" aria-hidden="true" />}
+              角色 #{i + 1}
+              {shortName && (
+                <span className="role-pill-name">· {shortName}</span>
+              )}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          aria-pressed={roleIndex < 0}
+          className={"role-pill new-role" + (roleIndex < 0 ? " on" : "")}
+          title="放入时在生图页自动新增一个新角色槽位"
+          onClick={() => onSelect(-1)}
+        >
+          ＋ 新角色
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function BranchDrawer({
   master,
   groups,
@@ -1467,6 +1538,9 @@ function BranchDrawer({
   directOp,
   masterPicked,
   roleTargetLabel,
+  roleIndex,
+  pageRoles,
+  onSelectRole,
   searchQuery,
   attaching,
   attachCandidates,
@@ -1494,6 +1568,9 @@ function BranchDrawer({
   directOp: "append" | "replace";
   masterPicked: boolean;
   roleTargetLabel: string;
+  roleIndex: number;
+  pageRoles: { count: number; names: string[] };
+  onSelectRole: (index: number) => void;
   searchQuery: string;
   attaching: boolean;
   attachCandidates: Snippet[];
@@ -1721,6 +1798,14 @@ function BranchDrawer({
               </button>
             )}
           </div>
+          {hasCharInBundle && (pageRoles.count > 1 || roleIndex !== 0) && (
+            <RoleTargetBar
+              pageRoles={pageRoles}
+              roleIndex={roleIndex}
+              onSelect={onSelectRole}
+              compact
+            />
+          )}
           <div className="row wrap" style={{ margin: 0 }}>
             {workMode === "direct" ? (
               <>
@@ -1757,7 +1842,9 @@ function BranchDrawer({
                 </button>
                 <button type="button" onClick={() => onSendBundle("append")}>
                   <ArrowUpRight />
-                  直接追加到页面
+                  {hasCharInBundle
+                    ? `直接追加到${roleTargetLabel}`
+                    : "直接追加到页面"}
                 </button>
               </>
             )}
@@ -1798,6 +1885,10 @@ export function SnippetWorkbench({
     null,
   );
   const [roleIndex, setRoleIndex] = useState<number>(0);
+  const [pageRoles, setPageRoles] = useState<{
+    count: number;
+    names: string[];
+  }>({ count: 0, names: [] });
   const [activeCategory, setActiveCategory] = useState<string>("全部");
   const [activeSubgroup, setActiveSubgroup] = useState<string>("全部");
   const [query, setQuery] = useState("");
@@ -1815,6 +1906,56 @@ export function SnippetWorkbench({
   const searchRef = useRef<HTMLInputElement>(null);
 
   const branchTree = useMemo(() => buildBranchTree(snippets), [snippets]);
+
+  const refreshPageRoles = async (): Promise<{
+    count: number;
+    names: string[];
+  } | null> => {
+    try {
+      const res = await page<{ count?: number; names?: string[] }>("roles");
+      if (res && typeof res.count === "number") {
+        const next = {
+          count: Math.max(0, Math.floor(res.count)),
+          names: Array.isArray(res.names) ? res.names.map(String) : [],
+        };
+        setPageRoles(next);
+        return next;
+      }
+    } catch {}
+    return null;
+  };
+
+  useEffect(() => {
+    void refreshPageRoles();
+    const boundTabId =
+      typeof location !== "undefined"
+        ? Number(new URLSearchParams(location.search).get("tab")) || 0
+        : 0;
+    const onMsg = (m: any, sender: chrome.runtime.MessageSender) => {
+      if (m?.op !== "pageRoles" || !m.roles) return;
+      if (boundTabId > 0 && sender?.tab?.id && sender.tab.id !== boundTabId)
+        return;
+      const count = Math.max(0, Math.floor(Number(m.roles.count) || 0));
+      const names = Array.isArray(m.roles.names)
+        ? m.roles.names.map(String)
+        : [];
+      setPageRoles({ count, names });
+    };
+    const onFocus = () => {
+      void refreshPageRoles();
+    };
+    const onVis = () => {
+      if (!document.hidden) void refreshPageRoles();
+    };
+    chrome.runtime?.onMessage?.addListener(onMsg);
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      chrome.runtime?.onMessage?.removeListener(onMsg);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [owner]);
 
   useEffect(() => {
     setEditing(null);
@@ -2223,8 +2364,27 @@ export function SnippetWorkbench({
         mode,
       });
       if (errors?.length) return "未应用：" + errors.join("、");
+      let resolvedLabel = label;
+      if (payload.character || payload.characterNegative) {
+        const latest = await refreshPageRoles();
+        if (
+          payload.roleIndex !== undefined &&
+          payload.roleIndex < 0 &&
+          latest &&
+          latest.count > 0
+        ) {
+          const createdIdx = latest.count - 1;
+          setRoleIndex(createdIdx);
+          if (resolvedLabel) {
+            resolvedLabel = resolvedLabel.replace(
+              "新角色",
+              `角色 #${createdIdx + 1}`,
+            );
+          }
+        }
+      }
       const text =
-        label ||
+        resolvedLabel ||
         (mode === "append"
           ? "已追加拼装结果到生图页"
           : "已覆盖填入生图页对应栏位");
@@ -2456,6 +2616,9 @@ export function SnippetWorkbench({
         directOp={directOp}
         masterPicked={masterPicked}
         roleTargetLabel={roleTargetLabel}
+        roleIndex={roleIndex}
+        pageRoles={pageRoles}
+        onSelectRole={setRoleIndex}
         searchQuery={query}
         attaching={attachingMasterId === master.id}
         attachCandidates={attachCandidatesFor(master)}
@@ -3012,22 +3175,15 @@ export function SnippetWorkbench({
             点任意词块即可单独{directOp === "replace" ? "覆盖填入" : "追加到"}
             生图页（支持顶部撤回）
           </small>
-          {hasCharacterSnippets && (
-            <select
-              aria-label="直放人物目标"
-              className="direct-role-select"
-              value={String(roleIndex)}
-              onChange={(e) => setRoleIndex(Number(e.target.value))}
-            >
-              {[0, 1, 2, 3, 4, 5].map((i) => (
-                <option key={i} value={String(i)}>
-                  角色 #{i + 1}
-                </option>
-              ))}
-              <option value="-1">＋ 新角色</option>
-            </select>
-          )}
         </div>
+      )}
+
+      {snippets.length > 0 && (hasCharacterSnippets || pageRoles.count > 0) && (
+        <RoleTargetBar
+          pageRoles={pageRoles}
+          roleIndex={roleIndex}
+          onSelect={setRoleIndex}
+        />
       )}
 
       {workMode === "assemble" && (
@@ -3180,11 +3336,20 @@ export function SnippetWorkbench({
                     value={String(roleIndex)}
                     onChange={(e) => setRoleIndex(Number(e.target.value))}
                   >
-                    {[0, 1, 2, 3, 4, 5].map((i) => (
-                      <option key={i} value={String(i)}>
-                        角色 #{i + 1}（无则自动创建）
-                      </option>
-                    ))}
+                    {Array.from(
+                      { length: Math.min(22, Math.max(6, pageRoles.count)) },
+                      (_, i) => (
+                        <option key={i} value={String(i)}>
+                          角色 #{i + 1}
+                          {pageRoles.names[i]?.trim()
+                            ? ` · ${pageRoles.names[i].trim().slice(0, 12)}`
+                            : ""}
+                          {i < pageRoles.count
+                            ? "（页面已有）"
+                            : "（无则自动创建）"}
+                        </option>
+                      ),
+                    )}
                     <option value="-1">＋ 新增角色槽位</option>
                   </select>
                 </label>
