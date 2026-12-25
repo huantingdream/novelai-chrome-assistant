@@ -1,3 +1,11 @@
+# 1.13.1 验收记录
+
+- **Grok (xAI) 适配**：更新 `src/ai.ts`、`src/ai-settings-ui.tsx` 与 `src/ai-ui.tsx`：
+  - 在「设置 → AI」新增 **Grok (xAI)** 一键服务模板（`https://api.x.ai/v1`，默认 `grok-4.20-non-reasoning`，API Key 输入框按 xAI 域名提示 `xai-...`，沿用 `openai` 协议与旧客户端及端到端加密同步完全兼容）。
+  - 请求层对 xAI 端点（`api.x.ai` / `api.grok.com`）与 Grok 系列模型默认发送 `max_completion_tokens`（替代已弃用的 `max_tokens`）；自动区分非推理模型（如 `grok-4.20-non-reasoning` / `grok-3`）与推理模型（如 `grok-4.3` / `grok-4.7` / `grok-3-mini` / `*-reasoning`），为推理模型自动提高 `max_completion_tokens` 预算防止连通测试或转换耗尽正文额度；同时扩展 HTTP 400 参数自适配以覆盖 xAI 风格错误文案（如 `Argument not supported on this model: temperature`）。
+  - 在拉取 `api.x.ai` 模型列表时自动过滤纯生图/生视频/语音模型（`grok-imagine-*`、`grok-*-image*`、`grok-voice-*`），只保留对话文本模型。
+- **自动化验证**：类型检查（`npm run check`）、85 项单元测试（新增 Grok 快捷模板、非推理/推理参数预算、xAI 风格 400 降级与模型列表过滤用例）及隔离 Chrome 全量 E2E 回归（`EXPECT_EXT_ID=oailaiopllcclpndpepgjncffpadlgim` + `TEST_DAV=1`，新增侧栏点击「Grok (xAI)」模板自动填充协议/地址/模型断言及全部既有回归）全部通过。真实 xAI 公网 API 需用户填入自有 `xai-...` Key 后按需实测；未触碰用户网页草稿与真实云端数据。
+
 # 1.13.0 验收记录
 
 - **AI 配置与 API Key 跨设备端到端加密同步**：新增 `src/ai-sync.ts` 并扩展 `src/ai-vault.ts`、`src/merge.ts`、`src/drive-data.ts`、`src/chrome-sync.ts`、`src/drive-sync.ts`、`src/sync.ts`、`src/worker.ts` 与 `src/ai-settings-ui.tsx` / `src/ai-ui.tsx`：

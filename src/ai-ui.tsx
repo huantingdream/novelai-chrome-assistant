@@ -345,7 +345,7 @@ export function AiPromptWorkbench({
         <p>
           {hasPendingRemote
             ? "已从你的云端同步中收到加密的 AI 配置与 API Key，前往「设置 → AI」输入同步口令即可一键解锁导入。"
-            : "支持 DeepSeek、OpenAI、Gemini、Claude、中转站与本地 Ollama。用中文描述画面即可自动生成 NovelAI V4 / V4.5 / V5 正反向与多角色提示词，也支持读取并改写当前页面草稿。"}
+            : "支持 DeepSeek、OpenAI、Grok (xAI)、Gemini、Claude、中转站与本地 Ollama。用中文描述画面即可自动生成 NovelAI V4 / V4.5 / V5 正反向与多角色提示词，也支持读取并改写当前页面草稿。"}
         </p>
         <button type="button" className="primary" onClick={onOpenSettings}>
           <Settings2 />

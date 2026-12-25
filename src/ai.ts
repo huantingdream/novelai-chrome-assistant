@@ -105,6 +105,13 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
     model: "claude-sonnet-4-20250514",
   },
   {
+    id: "grok",
+    label: "Grok (xAI)",
+    protocol: "openai",
+    baseUrl: "https://api.x.ai/v1",
+    model: "grok-4.20-non-reasoning",
+  },
+  {
     id: "openrouter",
     label: "OpenRouter",
     protocol: "openai",
@@ -512,8 +519,39 @@ function extractApiError(status: number, bodyText: string): string {
   return `AI 请求失败 (HTTP ${status})${suffix}`;
 }
 
-function prefersCompletionTokens(model: string): boolean {
+function isOpenAiReasoningModel(model: string): boolean {
   return /(?:^|\/)(?:o1|o3|o4|gpt-5)(?:$|[-._:])/i.test(model.trim());
+}
+
+function isXaiEndpoint(endpoint: string): boolean {
+  try {
+    const h = new URL(endpoint).hostname.toLowerCase();
+    return h === "api.x.ai" || h.endsWith(".x.ai") || h === "api.grok.com";
+  } catch {
+    return false;
+  }
+}
+
+function isGrokModel(model: string, endpoint: string): boolean {
+  return (
+    /(?:^|\/)grok(?:$|[-._:])/i.test(model.trim()) || isXaiEndpoint(endpoint)
+  );
+}
+
+function isGrokReasoningModel(model: string): boolean {
+  const m = model.trim().toLowerCase();
+  if (!/(?:^|\/)grok(?:$|[-._:])/.test(m)) return false;
+  if (/non[-_.]?reasoning/.test(m)) return false;
+  if (/reasoning/.test(m)) return true;
+  if (/(?:^|\/)grok-3-mini(?:$|[-._:])/.test(m)) return true;
+  if (/(?:^|\/)grok-(?:[4-9]|\d{2,})(?:$|[-._:])/.test(m)) return true;
+  return false;
+}
+
+function isNonChatGrokModel(modelId: string): boolean {
+  return /(?:^|\/)grok-(?:.*(?:image|video)|imagine-|voice-)/i.test(
+    modelId.trim(),
+  );
 }
 
 function adaptOpenAiBodyOn400(
@@ -523,7 +561,7 @@ function adaptOpenAiBodyOn400(
   let changed = false;
   if (
     "max_tokens" in body &&
-    /max_completion_tokens|['"`]?max_tokens['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported)/i.test(
+    /max_completion_tokens|['"`]?max_tokens['"`]?[\s\S]{0,40}(?:not\s+support|unsupported)|(?:not\s+support|unsupported)[\s\S]{0,40}['"`]?max_tokens['"`]?/i.test(
       rawError,
     )
   ) {
@@ -533,7 +571,7 @@ function adaptOpenAiBodyOn400(
     changed = true;
   } else if (
     "max_completion_tokens" in body &&
-    /['"`]?max_completion_tokens['"`]?\s+(?:is\s+)?(?:not\s+supported|unsupported|unknown|unrecognized)/i.test(
+    /['"`]?max_completion_tokens['"`]?[\s\S]{0,40}(?:not\s+support|unsupported|unknown|unrecognized)|(?:not\s+support|unsupported|unknown|unrecognized|invalid)[\s\S]{0,40}['"`]?max_completion_tokens['"`]?/i.test(
       rawError,
     )
   ) {
@@ -544,7 +582,7 @@ function adaptOpenAiBodyOn400(
   }
   if (
     "temperature" in body &&
-    /temperature[\s\S]{0,80}(?:not\s+support|unsupported|only\s+the\s+default|not\s+allowed)/i.test(
+    /temperature[\s\S]{0,80}(?:not\s+support|unsupported|only\s+the\s+default|not\s+allowed)|(?:not\s+support|unsupported|not\s+allowed)[\s\S]{0,40}temperature/i.test(
       rawError,
     )
   ) {
@@ -593,24 +631,33 @@ export async function callAiChat(params: {
 
   if (params.protocol === "openai") {
     if (key) headers.authorization = `Bearer ${key}`;
-    const modern = prefersCompletionTokens(params.model);
+    const openaiReasoning = isOpenAiReasoningModel(params.model);
+    const grok = isGrokModel(params.model, endpoint);
+    const grokReasoning = isGrokReasoningModel(params.model);
     body = {
       model: params.model.trim(),
       messages: [
         { role: "system", content: params.system },
         { role: "user", content: params.user },
       ],
-      ...(modern
+      ...(openaiReasoning
         ? {
             max_completion_tokens: Math.max(
               maxTokens,
               maxTokens <= 64 ? 512 : 4096,
             ),
           }
-        : {
-            temperature: temp,
-            max_tokens: maxTokens,
-          }),
+        : grok
+          ? {
+              temperature: temp,
+              max_completion_tokens: grokReasoning
+                ? Math.max(maxTokens, maxTokens <= 64 ? 1024 : 4096)
+                : maxTokens,
+            }
+          : {
+              temperature: temp,
+              max_tokens: maxTokens,
+            }),
     };
   } else if (params.protocol === "gemini") {
     if (key) headers["x-goog-api-key"] = key;
@@ -886,8 +933,13 @@ export async function fetchAiModels(
   }
 
   const unique = [...new Set(ids)].sort((a, b) => a.localeCompare(b));
-  if (!unique.length) {
+  const filtered =
+    profile.protocol === "openai" && isXaiEndpoint(endpoint)
+      ? unique.filter((id) => !isNonChatGrokModel(id))
+      : unique;
+  const finalList = filtered.length ? filtered : unique;
+  if (!finalList.length) {
     throw Error("接口未返回可用模型列表，请手动填写模型名称");
   }
-  return unique.slice(0, 200);
+  return finalList.slice(0, 200);
 }

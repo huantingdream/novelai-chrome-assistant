@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  AI_PROVIDER_PRESETS,
   aiOriginPattern,
   buildSystemPrompt,
   buildUserPrompt,
@@ -490,4 +491,152 @@ test("OpenAI GPT-5/reasoning models use max_completion_tokens and auto-adapt on 
   assert.ok("max_completion_tokens" in fallbackBodies[1]);
   assert.equal("temperature" in fallbackBodies[2], false);
   assert.ok(fallbackBodies[2].max_completion_tokens >= 4096);
+});
+
+test("Grok (xAI) preset, max_completion_tokens reasoning budget, 400 fallback, and model filtering", async () => {
+  const grokPreset = AI_PROVIDER_PRESETS.find((p) => p.id === "grok");
+  assert.ok(grokPreset);
+  assert.equal(grokPreset.label, "Grok (xAI)");
+  assert.equal(grokPreset.protocol, "openai");
+  assert.equal(grokPreset.baseUrl, "https://api.x.ai/v1");
+  assert.equal(
+    resolveEndpointUrl("openai", "https://api.x.ai", grokPreset.model),
+    "https://api.x.ai/v1/chat/completions",
+  );
+  assert.equal(
+    resolveModelsUrl("openai", "https://api.x.ai/v1"),
+    "https://api.x.ai/v1/models",
+  );
+  assert.equal(aiOriginPattern("https://api.x.ai/v1"), "https://api.x.ai/*");
+
+  // 1. Non-reasoning Grok model uses max_completion_tokens + temperature without inflated test budget
+  const seenBodies: any[] = [];
+  const grokFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    seenBodies.push(JSON.parse(String(init?.body)));
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: "OK" } }],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  await testAiProfile(
+    {
+      protocol: "openai",
+      baseUrl: "https://api.x.ai/v1",
+      model: "grok-4.20-non-reasoning",
+    },
+    "xai-test",
+    grokFetch,
+  );
+  assert.equal("max_tokens" in seenBodies[0], false);
+  assert.equal(seenBodies[0].max_completion_tokens, 32);
+  assert.equal(seenBodies[0].temperature, 0);
+
+  // 2. Reasoning Grok models (grok-4.3 / grok-3-mini / openrouter x-ai/grok-4.7) boost max_completion_tokens
+  await testAiProfile(
+    {
+      protocol: "openai",
+      baseUrl: "https://api.x.ai/v1",
+      model: "grok-4.3",
+    },
+    "xai-test",
+    grokFetch,
+  );
+  assert.equal("max_tokens" in seenBodies[1], false);
+  assert.ok(seenBodies[1].max_completion_tokens >= 1024);
+  assert.equal(seenBodies[1].temperature, 0);
+
+  await testAiProfile(
+    {
+      protocol: "openai",
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "x-ai/grok-3-mini",
+    },
+    "sk-or-test",
+    grokFetch,
+  );
+  assert.equal("max_tokens" in seenBodies[2], false);
+  assert.ok(seenBodies[2].max_completion_tokens >= 1024);
+
+  // 3. xAI-style gRPC 400 error wording ("Argument not supported on this model: temperature") adapts automatically
+  const adaptBodies: any[] = [];
+  const adaptFetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    adaptBodies.push(body);
+    if ("temperature" in body) {
+      return new Response(
+        JSON.stringify({
+          error: "Argument not supported on this model: temperature",
+        }),
+        { status: 400 },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              reasoning_content: "internal chain of thought",
+              content: JSON.stringify({
+                positive: "1girl, cyberpunk alley, neon rain",
+                negative: "lowres",
+                roles: [],
+                summary: "赛博霓虹少女",
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  const res = await convertNaturalToPrompt(
+    {
+      protocol: "openai",
+      baseUrl: "https://api.x.ai/v1",
+      model: "grok-4.7",
+    },
+    "xai-test",
+    {
+      input: "赛博朋克霓虹雨巷少女",
+      mode: "generate",
+      style: "cinematic",
+      syntax: "nai_v5",
+      includeNegative: true,
+      splitCharacters: false,
+    },
+    adaptFetch,
+  );
+  assert.equal(res.positive, "1girl, cyberpunk alley, neon rain");
+  assert.equal(adaptBodies.length, 2);
+  assert.equal("temperature" in adaptBodies[0], true);
+  assert.equal("temperature" in adaptBodies[1], false);
+  assert.ok(adaptBodies[1].max_completion_tokens >= 4096);
+
+  // 4. xAI /v1/models filters out image/video/voice models when text chat models exist
+  const xaiModelsFetch = (async () =>
+    new Response(
+      JSON.stringify({
+        data: [
+          { id: "grok-4.20-non-reasoning" },
+          { id: "grok-4.3" },
+          { id: "grok-4.7" },
+          { id: "grok-imagine-image-2.0" },
+          { id: "grok-imagine-video-1.5" },
+          { id: "grok-2-image-1212" },
+          { id: "grok-voice-latest" },
+        ],
+      }),
+      { status: 200 },
+    )) as typeof fetch;
+
+  const models = await fetchAiModels(
+    { protocol: "openai", baseUrl: "https://api.x.ai/v1" },
+    "xai-test",
+    xaiModelsFetch,
+  );
+  assert.deepEqual(models, ["grok-4.20-non-reasoning", "grok-4.3", "grok-4.7"]);
 });

@@ -1648,6 +1648,19 @@ try {
     await panel.getByRole("button", { name: "前往配置 AI 接口" }).click();
     await panel.getByText("AI 提示词助手接口").waitFor();
 
+    // Verify Grok (xAI) quick preset populates OpenAI-compatible xAI endpoint and model
+    await panel.getByRole("button", { name: "Grok (xAI)" }).click();
+    assert.equal(await panel.getByLabel("配置名称").inputValue(), "Grok (xAI)");
+    assert.equal(await panel.getByLabel("接口协议").inputValue(), "openai");
+    assert.equal(
+      await panel.getByLabel("接口地址 (Base URL)").inputValue(),
+      "https://api.x.ai/v1",
+    );
+    assert.equal(
+      await panel.locator("#ai-model-name").inputValue(),
+      "grok-4.20-non-reasoning",
+    );
+
     // Save a local profile, verify API key is NOT leaked in state or JSON export
     const aiEndpoint = fixture?.aiUrl || "http://127.0.0.1:11434/v1";
     await panel.getByLabel("配置名称").fill("测试 AI");

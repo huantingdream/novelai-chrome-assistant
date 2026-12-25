@@ -247,9 +247,9 @@ export function AiSettings({
           </span>
         </div>
         <p>
-          支持 OpenAI 兼容（DeepSeek / 中转站 / OpenRouter / 硅基流动 / 本地
-          Ollama）及 Gemini、Claude 原生协议，用于将自然语言自动转换为 NovelAI
-          V4 / V4.5 / V5 提示词。
+          支持 OpenAI 兼容（DeepSeek / OpenAI / Grok (xAI) / OpenRouter /
+          硅基流动 / 中转站 / 本地 Ollama）及 Gemini、Claude
+          原生协议，用于将自然语言自动转换为 NovelAI V4 / V4.5 / V5 提示词。
         </p>
 
         {profiles.length > 0 && (
@@ -410,7 +410,7 @@ export function AiSettings({
             <label>
               配置名称
               <input
-                placeholder="如 DeepSeek / 本地 Ollama"
+                placeholder="如 DeepSeek / Grok (xAI) / 本地 Ollama"
                 value={editing.name}
                 onChange={(e) =>
                   setEditing({ ...editing, name: e.target.value })
@@ -479,7 +479,9 @@ export function AiSettings({
                     ? "已保存密钥（留空保持不变）"
                     : isLocalForm
                       ? "可选，Ollama 等本地接口通常无需填写"
-                      : "sk-..."
+                      : /api\.(?:x\.ai|grok\.com)/i.test(editing.baseUrl)
+                        ? "xai-..."
+                        : "sk-..."
                 }
                 value={editing.apiKey}
                 onChange={(e) =>
@@ -503,7 +505,7 @@ export function AiSettings({
             <div className="ai-key-row">
               <input
                 id="ai-model-name"
-                placeholder="如 deepseek-chat / gemini-2.5-flash / gpt-4o-mini"
+                placeholder="如 deepseek-chat / grok-4.20-non-reasoning / gemini-2.5-flash"
                 value={editing.model}
                 onChange={(e) =>
                   setEditing({ ...editing, model: e.target.value })
